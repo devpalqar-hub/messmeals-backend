@@ -35,6 +35,17 @@ export class TwoFactorService {
   ) {}
 
   /**
+   * Live OTP delivery is active whenever WhatsApp Cloud API or 2Factor SMS
+   * credentials are present in `.env`, regardless of `NODE_ENV`.
+   */
+  isConfigured(): boolean {
+    return Boolean(
+      process.env.WHATSAPP_ACCESS_TOKEN?.trim() ||
+        process.env.TWO_FACTOR_API_KEY?.trim(),
+    );
+  }
+
+  /**
    * Sends an OTP, defaulting to WhatsApp Cloud API.
    * - International (non-+91) numbers are always routed via WhatsApp (never 2Factor SMS).
    * - Indian (+91) numbers try WhatsApp first and fall back to 2Factor SMS on failure,

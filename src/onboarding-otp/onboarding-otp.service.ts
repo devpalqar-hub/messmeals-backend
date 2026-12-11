@@ -64,7 +64,8 @@ export class OnboardingOtpService {
     let sentChannel: OtpChannel | 'fallback' | undefined;
     let fallbackUsed: boolean | undefined;
 
-    if (process.env.NODE_ENV === 'PRODUCTION') {
+    const isLiveOtp = this.otpService.isConfigured();
+    if (isLiveOtp) {
       const bypass = await this.prisma.phoneNumbers.findUnique({ where: { phone } });
       if (bypass) {
         fallbackOtp = '123456';
@@ -122,7 +123,7 @@ export class OnboardingOtpService {
       },
     };
 
-    if (process.env.NODE_ENV !== 'PRODUCTION' || fallbackOtp) {
+    if (!isLiveOtp || fallbackOtp) {
       response.data.otp = fallbackOtp ?? '123456';
     }
 
@@ -175,7 +176,7 @@ export class OnboardingOtpService {
     });
 
     let verified = false;
-    if (process.env.NODE_ENV === 'PRODUCTION') {
+    if (this.otpService.isConfigured()) {
       const bypass = await this.prisma.phoneNumbers.findUnique({ where: { phone } });
       if (bypass) {
         verified = otp === '123456';
