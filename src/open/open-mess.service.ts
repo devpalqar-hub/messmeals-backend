@@ -70,7 +70,6 @@ export class OpenMessService {
   private lowestActivePlan(
     plans: {
       isActive: boolean;
-      deletedAt?: Date | null;
       price: Prisma.Decimal;
       minPrice: Prisma.Decimal | null;
       isDailyPlan: boolean;
@@ -82,7 +81,7 @@ export class OpenMessService {
     startingPlanType: 'DAILY' | 'MONTHLY' | null;
   } {
     const active = plans.filter((p) => {
-      if (p.isActive === false || p.deletedAt) return false;
+      if (p.isActive === false) return false;
       if (planType === 'DAILY') return p.isDailyPlan;
       if (planType === 'MONTHLY') return p.isMonthlyPlan;
       return true;
@@ -184,7 +183,6 @@ export class OpenMessService {
       where.plans = {
         some: {
           isActive: true,
-          deletedAt: null,
           ...(query.planType === 'DAILY'
             ? { isDailyPlan: true }
             : { isMonthlyPlan: true }),
@@ -200,7 +198,6 @@ export class OpenMessService {
         plans: {
           select: {
             isActive: true,
-            deletedAt: true,
             price: true,
             minPrice: true,
             isDailyPlan: true,
