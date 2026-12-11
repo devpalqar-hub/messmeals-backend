@@ -7,7 +7,7 @@ import {
 import { JwtService } from '@nestjs/jwt';
 import { Customer, CustomerProfile, Role } from '@prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
-import { TwoFactorService } from 'src/twofactor/twofactor.service';
+import { OtpChannel, TwoFactorService } from 'src/twofactor/twofactor.service';
 import { isPhoneOrEmailTaken } from 'src/common/utility/identity.util';
 import { CheckPhoneDto } from './dto/check-phone.dto';
 import { CustomerLoginVerifyDto } from './dto/customer-otp-verify.dto';
@@ -61,7 +61,7 @@ export class CustomerAuthService {
       };
     }
 
-    const otpResult = await this.dispatchOtp(phone);
+    const otpResult = await this.dispatchOtp(phone, dto.channel);
     return {
       hasAccount: true,
       message: 'OTP sent successfully',
@@ -106,7 +106,7 @@ export class CustomerAuthService {
       );
     }
 
-    const otpResult = await this.dispatchOtp(phone);
+    const otpResult = await this.dispatchOtp(phone, dto.channel);
     return {
       message: 'OTP sent successfully',
       status: 200,
@@ -149,7 +149,13 @@ export class CustomerAuthService {
   /// phoneNumbers-bypass conventions used across the rest of the auth module.
   private async dispatchOtp(
     phone: string,
-  ): Promise<{ sessionId: string; otp?: string }> {
+    channel?: OtpChannel,
+  ): Promise<{
+    sessionId: string;
+    otp?: string;
+    channel?: OtpChannel | 'fallback';
+    fallbackUsed?: boolean;
+  }> {
     if (process.env.NODE_ENV !== 'PRODUCTION') {
       return { sessionId: DEV_SESSION_ID, otp: DEV_OTP };
     }
@@ -164,11 +170,20 @@ export class CustomerAuthService {
       };
     }
 
-    const otpResponse = await this.otpService.sendOtp(phone);
+    const otpResponse = await this.otpService.sendOtp(phone, { channel });
     if (otpResponse._fallback) {
-      return { sessionId: otpResponse.Details, otp: otpResponse._fallbackOtp };
+      return {
+        sessionId: otpResponse.Details,
+        otp: otpResponse._fallbackOtp,
+        channel: otpResponse.channel,
+        fallbackUsed: otpResponse.fallbackUsed,
+      };
     }
-    return { sessionId: otpResponse.Details };
+    return {
+      sessionId: otpResponse.Details,
+      channel: otpResponse.channel,
+      fallbackUsed: otpResponse.fallbackUsed,
+    };
   }
 
   /// Throws unless `otp` is valid for `sessionId` (or the dev/bypass fallback OTP).
@@ -186,7 +201,7 @@ export class CustomerAuthService {
       return;
     }
 
-    const verify = await this.otpService.verifyOtp(sessionId, otp);
+    const verify = await this.otpService.verifyOtp(sessionId, otp, phone);
     if (verify.Status !== 'Success') {
       throw new UnauthorizedException('Invalid OTP');
     }

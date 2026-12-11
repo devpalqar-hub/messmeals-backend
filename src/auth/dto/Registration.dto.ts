@@ -1,12 +1,14 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsEmail,
+  IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
   IsUUID,
   MinLength,
 } from 'class-validator';
+import { OTP_CHANNELS, OtpChannel } from 'src/twofactor/twofactor.types';
 
 export class RegisterDto {
   @ApiProperty({ example: 'admin@example.com' })
@@ -25,6 +27,16 @@ export class RegisterDto {
   @IsOptional()
   @IsUUID()
   messId?: string;
+
+  @ApiPropertyOptional({
+    enum: OTP_CHANNELS,
+    default: 'whatsapp',
+    description:
+      'Preferred OTP channel. Defaults to whatsapp with automatic 2Factor SMS fallback.',
+  })
+  @IsOptional()
+  @IsIn(OTP_CHANNELS)
+  channel?: OtpChannel;
 }
 
 export class UserRegisterDto {
@@ -69,6 +81,16 @@ export class UserRegisterDto {
   @IsOptional()
   @IsString()
   latitudeLogitude?: string;
+
+  @ApiPropertyOptional({
+    enum: OTP_CHANNELS,
+    default: 'whatsapp',
+    description:
+      'Preferred OTP channel. Defaults to whatsapp with automatic 2Factor SMS fallback.',
+  })
+  @IsOptional()
+  @IsIn(OTP_CHANNELS)
+  channel?: OtpChannel;
 }
 
 export class RegisterDeliveryAgentDto {
@@ -97,4 +119,14 @@ export class RegisterDeliveryAgentDto {
   @IsString()
   @IsOptional()
   address: string;
+
+  @ApiPropertyOptional({
+    enum: OTP_CHANNELS,
+    default: 'whatsapp',
+    description:
+      'Preferred OTP channel. Defaults to whatsapp with automatic 2Factor SMS fallback.',
+  })
+  @IsOptional()
+  @IsIn(OTP_CHANNELS)
+  channel?: OtpChannel;
 }
