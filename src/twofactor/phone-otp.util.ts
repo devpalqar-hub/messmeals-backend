@@ -237,15 +237,14 @@ export function hasValidCallingCode(digits: string): boolean {
   return CALLING_CODES_DESC.some((dial) => digits.startsWith(dial));
 }
 
+const DEFAULT_CALLING_CODE = '91';
+
 export function getCallingCodeForCountry(countryCode?: string): string {
   const code = countryCode?.trim().toUpperCase();
   if (code && ISO_COUNTRY_CALLING_CODES[code]) {
     return ISO_COUNTRY_CALLING_CODES[code];
   }
-  const envDefault =
-    (process.env.WHATSAPP_DEFAULT_COUNTRY_CODE || '91').replace(/\D/g, '') ||
-    '91';
-  return envDefault;
+  return DEFAULT_CALLING_CODE;
 }
 
 function hasCallingCodeAlready(digits: string, callingCode: string): boolean {
@@ -298,10 +297,7 @@ export function isIndianPhone(phone: string, countryCode?: string): boolean {
     return digits.startsWith('91') && digits.length === 12;
   }
 
-  const envDefault =
-    (process.env.WHATSAPP_DEFAULT_COUNTRY_CODE || '91').replace(/\D/g, '') ||
-    '91';
-  return envDefault === '91';
+  return true;
 }
 
 /**
