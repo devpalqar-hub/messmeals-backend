@@ -166,6 +166,25 @@ describe('parseMessWorkbook', () => {
     expect(errors).toHaveLength(4);
   });
 
+  it('accepts international E.164 numbers (UAE mobile/landline, US, UK, QA) alongside Indian numbers', async () => {
+    const buf = await workbookOf([
+      validRow({ name: 'Monthly Mess Karama', phone: '+971529189223' }),
+      validRow({ name: 'Musaffah M17 Restaurant', phone: '+97125551230' }),
+      validRow({ name: 'Stripped Plus UAE', phone: '971507280242' }),
+      validRow({ name: 'Double Zero UK', phone: '0044 7911 123456' }),
+      validRow({ name: 'US Mess', phone: '+1 (415) 555-2671' }),
+    ]);
+    const rows = await parseMessWorkbook(buf);
+    expect(rows.every((r) => r.validation.ok)).toBe(true);
+    expect(rows.map((r) => r.validation.ok && r.validation.row.phone)).toEqual([
+      '+971529189223',
+      '+97125551230',
+      '+971507280242',
+      '+447911123456',
+      '+14155552671',
+    ]);
+  });
+
   it('rejects over-long image URLs (VARCHAR(191) column) and multiple cover links', async () => {
     const long = `https://cdn.example.com/${'a'.repeat(200)}.jpg`;
     const [row] = await parseMessWorkbook(
@@ -237,8 +256,19 @@ describe('normalizePhone', () => {
     ['+91 98765-43210', '9876543210'],
     ['09876543210', '9876543210'],
     ['919876543210', '9876543210'],
+    ['00919876543210', '9876543210'],
+    ['+971529189223', '+971529189223'],
+    ['+97125551230', '+97125551230'],
+    ['+971 52 918 9223', '+971529189223'],
+    ['00971529189223', '+971529189223'],
+    ['971529189223', '+971529189223'],
+    ['+97450123456', '+97450123456'],
+    ['+1 (415) 555-2671', '+14155552671'],
+    ['+447911123456', '+447911123456'],
     ['1234567890', null],
     ['98765', null],
+    ['+0012345678', null],
+    ['+971529189223abc', null],
     ['', null],
   ])('%s -> %s', (input, expected) =>
     expect(normalizePhone(input)).toBe(expected),

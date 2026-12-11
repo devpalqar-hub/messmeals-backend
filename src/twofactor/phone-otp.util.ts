@@ -230,6 +230,13 @@ export function isSupportedCountryCode(countryCode?: string): boolean {
   return Boolean(code && ISO_COUNTRY_CALLING_CODES[code]);
 }
 
+export function hasValidCallingCode(digits: string): boolean {
+  if (!digits || digits.startsWith('0')) {
+    return false;
+  }
+  return CALLING_CODES_DESC.some((dial) => digits.startsWith(dial));
+}
+
 export function getCallingCodeForCountry(countryCode?: string): string {
   const code = countryCode?.trim().toUpperCase();
   if (code && ISO_COUNTRY_CALLING_CODES[code]) {
