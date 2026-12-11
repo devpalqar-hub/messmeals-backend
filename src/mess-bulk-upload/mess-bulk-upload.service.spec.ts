@@ -209,6 +209,47 @@ describe('MessBulkUploadService', () => {
     });
   });
 
+  it('imports international (+971 UAE) rows and strips + in generated fallback emails', async () => {
+    const res = await service.upload(
+      await sheet([
+        row({
+          name: 'Monthly Mess Karama',
+          latitude: '25.2453',
+          longitude: '55.3036',
+          phone: '+971529189223',
+          email: 'monthlymesskarama@messmeals.com',
+          address: 'Al Karama, Dubai, UAE',
+          zipcode: '',
+        }),
+        row({
+          name: 'Dubai No Email Mess',
+          latitude: '25.2500',
+          longitude: '55.3000',
+          phone: '+97125551230',
+          email: '',
+          address: 'Abu Dhabi, UAE',
+          zipcode: '',
+        }),
+      ]),
+      OPTS,
+    );
+
+    expect(res.summary).toMatchObject({
+      totalRows: 2,
+      created: 2,
+      failed: 0,
+      ownersCreated: 2,
+    });
+    expect(res.results[0].owner).toMatchObject({
+      phone: '+971529189223',
+      email: 'monthlymesskarama@messmeals.com',
+    });
+    expect(res.results[1].owner).toMatchObject({
+      phone: '+97125551230',
+      email: '97125551230@messmeals.com',
+    });
+  });
+
   it('gives duplicate names unique slugs', async () => {
     await service.upload(
       await sheet([row(), row({ phone: '9876543211' })]),

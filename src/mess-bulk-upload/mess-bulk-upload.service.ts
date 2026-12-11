@@ -191,7 +191,8 @@ export class MessBulkUploadService {
     row: ParsedMessRow,
     planned?: PlannedState,
   ): Promise<OwnerResolution> {
-    const email = row.email ?? `${row.phone}@${OWNER_EMAIL_DOMAIN}`;
+    const email =
+      row.email ?? `${row.phone.replace(/^\+/, '')}@${OWNER_EMAIL_DOMAIN}`;
 
     // Dry run only: an earlier row in this file would already have created this owner.
     if (planned?.ownerPhones.has(row.phone)) {

@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import { FoodType, Tags } from '@prisma/client';
 import { isEmail } from 'class-validator';
 import * as ExcelJS from 'exceljs';
+import { hasValidCallingCode } from 'src/twofactor/phone-otp.util';
 
 /// Hard limits for one upload — keeps a single request (bcrypt + one transaction per row) bounded.
 export const MAX_ROWS_PER_UPLOAD = 500;
@@ -77,8 +78,8 @@ export const MESS_COLUMNS: MessColumn[] = [
     header: 'Phone Number',
     required: true,
     aliases: ['phone', 'mobile', 'mobilenumber', 'contactnumber'],
-    help: "10-digit Indian mobile number (a +91 / 0 prefix is stripped). Used as the owner's login phone.",
-    example: '9876543210',
+    help: "Indian mobile (10 digits; +91 / 0 prefix stripped) or international number with country code (e.g. +971501234567). Used as the owner's login phone.",
+    example: '9876543210 / +971501234567',
   },
   {
     key: 'email',
@@ -233,13 +234,64 @@ function toEnumToken(raw: string): string {
     .replace(/[\s-]+/g, '_');
 }
 
-/// Digits-only 10-digit Indian mobile number; null when it can't be read as one.
+/// Normalizes Indian mobile numbers to 10 digits (e.g. "9876543210") and
+/// international numbers to E.164 "+<countryCode><number>" (e.g. "+971529189223");
+/// null when it cannot be read as either.
 export function normalizePhone(raw: string): string | null {
-  let digits = raw.replace(/\D/g, '');
-  if (digits.length === 12 && digits.startsWith('91')) digits = digits.slice(2);
-  else if (digits.length === 11 && digits.startsWith('0'))
-    digits = digits.slice(1);
-  return /^[6-9]\d{9}$/.test(digits) ? digits : null;
+  const trimmed = raw.trim();
+  if (!trimmed || !/^[+\d\s\-().]+$/.test(trimmed)) {
+    return null;
+  }
+
+  const hasPlus = trimmed.startsWith('+');
+  const hasDoubleZero = !hasPlus && trimmed.startsWith('00');
+  const rawDigits = trimmed.replace(/\D/g, '');
+  const digits = hasDoubleZero ? rawDigits.slice(2) : rawDigits;
+
+  if (!digits) {
+    return null;
+  }
+
+  if (digits.startsWith('0')) {
+    if (!hasPlus && !hasDoubleZero && digits.length === 11) {
+      const stripped = digits.slice(1);
+      return /^[6-9]\d{9}$/.test(stripped) ? stripped : null;
+    }
+    return null;
+  }
+
+  // Indian 10-digit mobile (with optional +91 / 0091 / 91 prefix)
+  if (digits.length === 10 && !hasPlus && !hasDoubleZero) {
+    return /^[6-9]\d{9}$/.test(digits) ? digits : null;
+  }
+  if (
+    digits.length === 12 &&
+    digits.startsWith('91') &&
+    /^[6-9]\d{9}$/.test(digits.slice(2))
+  ) {
+    return digits.slice(2);
+  }
+
+  // Reject unprefixed invalid 91... numbers; keep explicit +91 / 0091 landlines if 10-15 digits
+  if (digits.startsWith('91')) {
+    return (hasPlus || hasDoubleZero) &&
+      digits.length >= 10 &&
+      digits.length <= 15
+      ? `+${digits}`
+      : null;
+  }
+
+  // International E.164: 8-15 digits with + / 00, or 11-15 digits when Excel stripped '+'
+  const minLen = hasPlus || hasDoubleZero ? 8 : 11;
+  if (
+    digits.length >= minLen &&
+    digits.length <= 15 &&
+    hasValidCallingCode(digits)
+  ) {
+    return `+${digits}`;
+  }
+
+  return null;
 }
 
 function isHttpUrl(value: string): boolean {
@@ -329,7 +381,7 @@ export function validateRow(
     phone = normalizePhone(cells.phone);
     if (!phone)
       errors.push(
-        `Phone Number "${cells.phone}" is not a valid 10-digit mobile number`,
+        `Phone Number "${cells.phone}" is not a valid 10-digit Indian mobile or international E.164 phone number`,
       );
   }
 

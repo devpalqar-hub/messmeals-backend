@@ -13,7 +13,7 @@ import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { UserService } from 'src/user/user.service';
 import * as bcrypt from 'bcrypt';
-import { DeliveryStatus, Role } from '@prisma/client';
+import { DeliveryStatus, Prisma, Role } from '@prisma/client';
 import { contains } from 'class-validator';
 import { UpdateDeliveryStatusDto } from './dto/update-delivery-status.dto';
 import { isPhoneOrEmailTaken } from 'src/common/utility/identity.util';
@@ -223,16 +223,24 @@ export class DeliveryAgentService {
     }
 
     // 3️⃣ Prepare update objects
-    const userUpdateData: any = {};
-    const profileUpdateData: any = {};
+    const userUpdateData: Prisma.UserUpdateInput = {};
+    const profileUpdateData: Prisma.DeliveryPartnerProfileUpdateInput = {};
+
     if (dto.name !== undefined) userUpdateData.name = dto.name;
     if (dto.phone !== undefined) userUpdateData.phone = dto.phone;
     if (dto.is_active !== undefined) userUpdateData.is_active = dto.is_active;
-    if (dto.address !== undefined) profileUpdateData.address = dto.address;
-    if (dto.deliverAgentRegion !== undefined)
-      profileUpdateData.deliverAgentRegion = dto.deliverAgentRegion;
-    if (dto.messId !== undefined) profileUpdateData.messId = dto.messId;
 
+    if (dto.address !== undefined) {
+      profileUpdateData.address = dto.address;
+    }
+
+    if (dto.deliverAgentRegion !== undefined) {
+      profileUpdateData.deliveryRegion = dto.deliverAgentRegion;
+    }
+
+    if (dto.messId !== undefined) {
+      profileUpdateData.mess = { connect: { id: dto.messId } };
+    }
     // 4️⃣ Execute updates in a transaction (atomic)
     await this.prisma.$transaction(async (tx) => {
       if (Object.keys(userUpdateData).length > 0) {
@@ -599,8 +607,10 @@ export class DeliveryAgentService {
     };
   }
 
-  async activeOrders(userId: string) {
+  async activeOrders(userId: string, page: number = 1, limit: number = 10) {
     const today = new Date();
+    page = Math.max(1, Number(page) || 1);
+    limit = Math.min(100, Math.max(1, Number(limit) || 10));
 
     // 1️⃣ Fetch user + delivery agent profile
     const user = await this.prisma.user.findUnique({
@@ -615,14 +625,20 @@ export class DeliveryAgentService {
     const profileId = user.deliveryPartnerProfile.id;
 
     // 2️⃣ Fetch active subscriptions assigned to this delivery agent
+    const activeWhere = {
+      deliveryPartnerProfileId: profileId,
+      is_active: true,
+      cancelled_on: null,
+      start_date: { lte: today },
+      OR: [{ end_date: null }, { end_date: { gte: today } }],
+    };
+    const total = await this.prisma.userSubscriptions.count({
+      where: activeWhere,
+    });
     const activeSubs = await this.prisma.userSubscriptions.findMany({
-      where: {
-        deliveryPartnerProfileId: profileId,
-        is_active: true,
-        cancelled_on: null,
-        start_date: { lte: today },
-        OR: [{ end_date: null }, { end_date: { gte: today } }],
-      },
+      where: activeWhere,
+      skip: (page - 1) * limit,
+      take: limit,
       include: {
         plan: {
           select: {
@@ -654,14 +670,18 @@ export class DeliveryAgentService {
         },
         UserAddress: true,
       },
-      orderBy: {
-        createdAt: 'desc',
-      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
     });
 
     // 3️⃣ Format response
     return {
       message: 'Active delivery orders fetched successfully',
+      meta: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      },
       agent: {
         userId: user.id,
         name: user.name,

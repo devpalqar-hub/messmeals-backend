@@ -12,11 +12,13 @@ import { TransactionsService } from 'src/transactions/transactions.service';
 import {
   choosePlanDto,
   CreateCustomerDto,
+  CreateCustomerInput,
   CreateSubscriptionForCustomerDto,
   UpdateCustomerDto,
 } from './dto/create-customer.dto';
 import { RenewSubscriptionDto } from './dto/renew-Subscription.dto';
 import {
+  DayOfWeek,
   ScheduleType,
   Prisma,
   DeliveryStatus,
@@ -64,15 +66,42 @@ export class CustomerService {
     return `${baseUrl}${path}`;
   }
 
-  async CreateUser(dto: CreateCustomerDto) {
+  /**
+   * POST /customer/register-user — maps the app's body onto CreateUser:
+   * location → latitude_logitude, deliveryType/deliveryDays → schedule.
+   */
+  async registerCustomer(dto: CreateCustomerDto) {
+    const days = [...new Set(dto.deliveryDays ?? [])];
+    const allWeek = days.length === Object.keys(DayOfWeek).length;
+    const custom =
+      dto.deliveryType === 'CUSTOM'
+        ? !allWeek
+        : dto.deliveryType === undefined && days.length > 0 && !allWeek;
+
+    return this.CreateUser({
+      name: dto.name.trim(),
+      phone: dto.phone.trim(),
+      address: dto.address.trim(),
+      latitude_logitude: dto.location?.replace(/\s+/g, ''),
+      messId: dto.messId,
+      planId: dto.planId,
+      deliveryPartnerId: dto.deliveryPartnerId,
+      start_date: dto.start_date,
+      end_date: dto.end_date,
+      walletAmount: dto.walletAmount ?? 0,
+      discount: dto.discount ?? 0,
+      scheduleType: custom ? ScheduleType.CUSTOM : ScheduleType.EVERYDAY,
+      selectedDays: custom ? days : undefined,
+    });
+  }
+
+  async CreateUser(dto: CreateCustomerInput) {
     const {
       name,
       phone,
       email,
       address,
-      currentLocation,
       latitude_logitude,
-      is_active,
       walletAmount,
       discount,
       planId,
@@ -104,6 +133,11 @@ export class CustomerService {
       where: { id: planId },
     });
     if (!plan) throw new BadRequestException('Plan not found');
+    if (dto.messId && dto.messId !== plan.messId) {
+      throw new BadRequestException(
+        'Plan does not belong to the specified Mess',
+      );
+    }
 
     // 2️⃣ Validate delivery partner — optional. A customer can be registered without one
     // (e.g. assigned to a delivery agent later); only cross-checked against the plan's mess when given.
@@ -126,10 +160,12 @@ export class CustomerService {
     // customer is reused as-is — this is what lets a *different* mess admin register
     // the same person for their own mess/plan: the existing Customer + CustomerProfile
     // is shared, only a new UserSubscriptions row (scoped to plan.messId below) is created.
+    // Only match on values actually given — `{ email: undefined }` is an empty filter in
+    // Prisma and would match every customer.
+    const identity: Prisma.CustomerWhereInput[] = [{ phone }];
+    if (email) identity.push({ email });
     let user = await this.prisma.customer.findFirst({
-      where: {
-        OR: [{ email: email }, { phone: phone }],
-      },
+      where: { OR: identity },
     });
     const wasExistingUser = !!user;
 
@@ -145,7 +181,6 @@ export class CustomerService {
           name,
           email,
           phone,
-          is_active,
         },
       });
 
@@ -154,7 +189,6 @@ export class CustomerService {
         data: {
           userId: user.id,
           address,
-          current_location: currentLocation,
           latitude_logitude,
         },
       });
@@ -170,8 +204,21 @@ export class CustomerService {
           data: {
             userId: user.id,
             address,
-            current_location: currentLocation,
             latitude_logitude,
+          },
+        });
+      } else if (
+        (address && !customerProfile.address) ||
+        (latitude_logitude && !customerProfile.latitude_logitude)
+      ) {
+        // Fill only what the profile is missing — each subscription keeps its own
+        // address/location (UserSubscriptions.address / latitude_logitude).
+        customerProfile = await this.prisma.customerProfile.update({
+          where: { id: customerProfile.id },
+          data: {
+            ...(address && !customerProfile.address && { address }),
+            ...(latitude_logitude &&
+              !customerProfile.latitude_logitude && { latitude_logitude }),
           },
         });
       }
@@ -225,7 +272,7 @@ export class CustomerService {
     // see resolvePlanSchedule's docstring.
     const requestedScheduleType =
       scheduleType === ScheduleType.CUSTOM ||
-        (Array.isArray(selectedDays) && selectedDays.length > 0)
+      (Array.isArray(selectedDays) && selectedDays.length > 0)
         ? ScheduleType.CUSTOM
         : ScheduleType.EVERYDAY;
 
@@ -300,9 +347,11 @@ export class CustomerService {
     const appliedDiscount = Math.max(0, Math.min(numericDiscount, totalPrice));
     const discountedPrice = totalPrice - appliedDiscount;
 
-    // 5️⃣ Create subscription
+    // 5️⃣ Create subscription — with this subscription's delivery address + location.
     const userSubscription = await this.prisma.userSubscriptions.create({
       data: {
+        address: address?.trim() || null,
+        latitude_logitude: latitude_logitude || null,
         customerProfileId: customerProfile.id,
         start_date: startDate,
         end_date: endDate,
@@ -449,31 +498,31 @@ export class CustomerService {
     string,
     keyof BulkUploadCustomerRow
   > = {
-      name: 'name',
-      customername: 'name',
-      phone: 'phone',
-      phonenumber: 'phone',
-      mobile: 'phone',
-      email: 'email',
-      address: 'address',
-      deliveryaddress: 'address',
-      planid: 'planId',
-      plan: 'planName',
-      planname: 'planName',
-      walletamount: 'walletAmount',
-      wallet: 'walletAmount',
-      discount: 'discount',
-      startdate: 'start_date',
-      start: 'start_date',
-      enddate: 'end_date',
-      end: 'end_date',
-      scheduletype: 'scheduleType',
-      schedule: 'scheduleType',
-      selecteddays: 'selectedDays',
-      days: 'selectedDays',
-      deliverypartnerid: 'deliveryPartnerId',
-      deliverypartner: 'deliveryPartnerId',
-    };
+    name: 'name',
+    customername: 'name',
+    phone: 'phone',
+    phonenumber: 'phone',
+    mobile: 'phone',
+    email: 'email',
+    address: 'address',
+    deliveryaddress: 'address',
+    planid: 'planId',
+    plan: 'planName',
+    planname: 'planName',
+    walletamount: 'walletAmount',
+    wallet: 'walletAmount',
+    discount: 'discount',
+    startdate: 'start_date',
+    start: 'start_date',
+    enddate: 'end_date',
+    end: 'end_date',
+    scheduletype: 'scheduleType',
+    schedule: 'scheduleType',
+    selecteddays: 'selectedDays',
+    days: 'selectedDays',
+    deliverypartnerid: 'deliveryPartnerId',
+    deliverypartner: 'deliveryPartnerId',
+  };
 
   private normalizeBulkUploadHeader(header: string): string {
     return String(header ?? '')
@@ -537,7 +586,7 @@ export class CustomerService {
       for (const [rawHeader, rawValue] of Object.entries(rawRow)) {
         const key =
           CustomerService.BULK_UPLOAD_HEADER_ALIASES[
-          this.normalizeBulkUploadHeader(rawHeader)
+            this.normalizeBulkUploadHeader(rawHeader)
           ];
         if (!key) continue;
 
@@ -632,13 +681,13 @@ export class CustomerService {
 
         const selectedDays = row.selectedDays
           ? row.selectedDays
-            .toString()
-            .split(/[,/|]/)
-            .map((d) => d.trim().toUpperCase())
-            .filter(Boolean)
+              .toString()
+              .split(/[,/|]/)
+              .map((d) => d.trim().toUpperCase())
+              .filter(Boolean)
           : undefined;
 
-        const dto: CreateCustomerDto = {
+        const dto: CreateCustomerInput = {
           name,
           phone,
           email: row.email?.trim() || undefined,
@@ -671,8 +720,8 @@ export class CustomerService {
       } catch (err) {
         const message =
           err instanceof BadRequestException ||
-            err instanceof ForbiddenException ||
-            err instanceof NotFoundException
+          err instanceof ForbiddenException ||
+          err instanceof NotFoundException
             ? (err.getResponse() as any)?.message || err.message
             : err instanceof Error
               ? err.message
@@ -849,60 +898,60 @@ export class CustomerService {
     const where: any = {
       ...(search
         ? {
-          OR: [
-            {
-              user: {
-                name: { contains: search.toLowerCase() },
+            OR: [
+              {
+                user: {
+                  name: { contains: search.toLowerCase() },
+                },
               },
-            },
-            {
-              user: {
-                email: { contains: search.toLowerCase() },
+              {
+                user: {
+                  email: { contains: search.toLowerCase() },
+                },
               },
-            },
-            {
-              userSubscriptions: {
-                some: {
-                  plan: {
-                    planName: {
-                      contains: search.toLowerCase(),
+              {
+                userSubscriptions: {
+                  some: {
+                    plan: {
+                      planName: {
+                        contains: search.toLowerCase(),
+                      },
                     },
                   },
                 },
               },
-            },
-          ],
-        }
+            ],
+          }
         : {}),
 
       ...(messId
         ? {
-          userSubscriptions: {
-            some: { messId },
-          },
-        }
+            userSubscriptions: {
+              some: { messId },
+            },
+          }
         : {}),
 
       // ✅ subscription-ending-soon filter — active subscriptions ending within 7 days
       ...(endingSoon
         ? {
-          userSubscriptions: {
-            some: {
-              ...(messId ? { messId } : {}),
-              is_active: true,
-              end_date: { gte: now, lte: in7Days },
+            userSubscriptions: {
+              some: {
+                ...(messId ? { messId } : {}),
+                is_active: true,
+                end_date: { gte: now, lte: in7Days },
+              },
             },
-          },
-        }
+          }
         : {}),
 
       // ✅ is_active filter
       ...(isActive !== undefined
         ? {
-          user: {
-            is_active: isActive,
-          },
-        }
+            user: {
+              is_active: isActive,
+            },
+          }
         : {}),
     };
 
@@ -938,24 +987,44 @@ export class CustomerService {
     // Ledger-based wallet balance (credit - debit) per customer on this page — replaces
     // the old stored walletAmount field, scoped the same way as the rest of this query.
     const customerProfileIds = customers.map((c) => c.id);
+
     const ledgerTotals = customerProfileIds.length
       ? await this.prisma.customerMessTransaction.groupBy({
-        by: ['customerProfileId', 'type'],
-        where: {
-          customerProfileId: { in: customerProfileIds },
-          ...(messId ? { messId } : {}),
-        },
-        _sum: { amount: true },
-      })
+          by: ['customerProfileId', 'type'],
+          where: {
+            customerProfileId: { in: customerProfileIds },
+            deletedAt: null,
+            ...(messId ? { messId } : {}),
+          },
+          _sum: { amount: true },
+        })
       : [];
+
     const walletBalanceByProfile = new Map<string, number>();
+    const outstandingPaymentByProfile = new Map<string, number>();
+
     for (const row of ledgerTotals) {
       const amount = Number(row._sum.amount ?? 0);
-      const prev = walletBalanceByProfile.get(row.customerProfileId) ?? 0;
-      walletBalanceByProfile.set(
-        row.customerProfileId,
-        prev + (row.type === LedgerEntryType.CREDIT ? amount : -amount),
-      );
+
+      const prevWallet = walletBalanceByProfile.get(row.customerProfileId) ?? 0;
+      const prevOutstanding =
+        outstandingPaymentByProfile.get(row.customerProfileId) ?? 0;
+
+      if (row.type === LedgerEntryType.CREDIT) {
+        walletBalanceByProfile.set(row.customerProfileId, prevWallet + amount);
+
+        outstandingPaymentByProfile.set(
+          row.customerProfileId,
+          prevOutstanding - amount,
+        );
+      } else {
+        walletBalanceByProfile.set(row.customerProfileId, prevWallet - amount);
+
+        outstandingPaymentByProfile.set(
+          row.customerProfileId,
+          prevOutstanding + amount,
+        );
+      }
     }
 
     const result = customers.map((c) => {
@@ -974,10 +1043,10 @@ export class CustomerService {
       const daysLeft =
         activeSubs.length > 0 && activeSubs[0].end_date
           ? Math.ceil(
-            (new Date(activeSubs[0].end_date).getTime() -
-              new Date().getTime()) /
-            (1000 * 60 * 60 * 24),
-          )
+              (new Date(activeSubs[0].end_date).getTime() -
+                new Date().getTime()) /
+                (1000 * 60 * 60 * 24),
+            )
           : null;
 
       return {
@@ -988,6 +1057,7 @@ export class CustomerService {
         phone: c.user.phone,
         is_active: c.user.is_active,
         walletBalance: walletBalanceByProfile.get(c.id) ?? 0,
+        outstandingPayment: outstandingPaymentByProfile.get(c.id) ?? 0,
         address: c.address,
         current_location: c.current_location,
         latitude_logitude: c.latitude_logitude,
@@ -1006,17 +1076,17 @@ export class CustomerService {
           deliveryPartnerProfileId: sub.deliveryPartnerProfileId,
           plan: sub.plan
             ? {
-              id: sub.plan.id,
-              name: sub.plan.planName,
-              price: Number(sub.plan.price),
-              description: sub.plan.description,
-              variation: sub.plan.Variation,
-              mess: sub.plan.mess,
-              images: sub.plan.images.map((img) => ({
-                url: img.url,
-                altText: img.altText,
-              })),
-            }
+                id: sub.plan.id,
+                name: sub.plan.planName,
+                price: Number(sub.plan.price),
+                description: sub.plan.description,
+                variation: sub.plan.Variation,
+                mess: sub.plan.mess,
+                images: sub.plan.images.map((img) => ({
+                  url: img.url,
+                  altText: img.altText,
+                })),
+              }
             : null,
         })),
       };
@@ -1039,21 +1109,53 @@ export class CustomerService {
    * amount owed back to the mess (sum of negative wallet balances) — all optionally
    * scoped to a single mess.
    */
-  async getCustomerSummary(messId?: string) {
+  async getCustomerSummary(user: any, messId?: string) {
     const now = new Date();
     const in7Days = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+
+    // ---------------------------------------------------
+    // Resolve allowed mess scope (same logic as AuthService.getDashboardStats)
+    // ---------------------------------------------------
+    let messIdsInScope: string[] = [];
+
+    if (user.role === 'SUPERADMIN') {
+      if (messId) {
+        messIdsInScope = [messId];
+      } else {
+        const messes = await this.prisma.mess.findMany({
+          select: { id: true },
+        });
+        messIdsInScope = messes.map((m) => m.id);
+      }
+    } else if (user.role === 'MESSADMIN') {
+      const adminProfile = await this.prisma.messAdminProfile.findUnique({
+        where: { userId: user.id },
+        select: {
+          messes: {
+            select: { id: true },
+          },
+        },
+      });
+
+      const adminMessIds = adminProfile?.messes.map((m) => m.id) || [];
+
+      if (messId) {
+        if (!adminMessIds.includes(messId)) {
+          throw new ForbiddenException(
+            'You are not allowed to access this mess',
+          );
+        }
+        messIdsInScope = [messId];
+      } else {
+        messIdsInScope = adminMessIds;
+      }
+    }
 
     const activeWhere = {
       is_active: true,
       OR: [{ end_date: null }, { end_date: { gte: now } }],
-      ...(messId ? { messId } : {}),
+      messId: { in: messIdsInScope },
     };
-
-    const messIdsInScope = messId
-      ? [messId]
-      : (await this.prisma.mess.findMany({ select: { id: true } })).map(
-        (m) => m.id,
-      );
 
     const [activeSubs, endingSoonSubs, ledgerTotals] = await Promise.all([
       this.prisma.userSubscriptions.findMany({
@@ -1118,7 +1220,7 @@ export class CustomerService {
     });
     const totalDebit = Number(
       ledgerTotals.find((t) => t.type === LedgerEntryType.DEBIT)?._sum.amount ??
-      0,
+        0,
     );
     const totalCredit = Number(
       ledgerTotals.find((t) => t.type === LedgerEntryType.CREDIT)?._sum
@@ -1130,10 +1232,10 @@ export class CustomerService {
     const daysLeft =
       activeSubs.length > 0 && activeSubs[0].end_date
         ? Math.ceil(
-          (new Date(activeSubs[0].end_date).getTime() -
-            new Date().getTime()) /
-          (1000 * 60 * 60 * 24),
-        )
+            (new Date(activeSubs[0].end_date).getTime() -
+              new Date().getTime()) /
+              (1000 * 60 * 60 * 24),
+          )
         : null;
 
     // 🧾 Final response
@@ -1181,17 +1283,17 @@ export class CustomerService {
           status,
           plan: sub.plan
             ? {
-              id: sub.plan.id,
-              name: sub.plan.planName,
-              price: Number(sub.plan.price),
-              description: sub.plan.description,
-              isMonthlyPlan: sub.plan.isMonthlyPlan,
-              isDailyPlan: sub.plan.isDailyPlan,
-              images: sub.plan.images.map((img) => ({
-                url: img.url,
-                altText: img.altText,
-              })),
-            }
+                id: sub.plan.id,
+                name: sub.plan.planName,
+                price: Number(sub.plan.price),
+                description: sub.plan.description,
+                isMonthlyPlan: sub.plan.isMonthlyPlan,
+                isDailyPlan: sub.plan.isDailyPlan,
+                images: sub.plan.images.map((img) => ({
+                  url: img.url,
+                  altText: img.altText,
+                })),
+              }
             : null,
         };
       }),
@@ -1373,7 +1475,7 @@ export class CustomerService {
     // ─── 6. Normalize schedule (same as CreateUser) ──────────────────────
     const normalizedScheduleType =
       scheduleType === ScheduleType.CUSTOM ||
-        (Array.isArray(selectedDays) && selectedDays.length > 0)
+      (Array.isArray(selectedDays) && selectedDays.length > 0)
         ? ScheduleType.CUSTOM
         : ScheduleType.EVERYDAY;
 
@@ -1461,7 +1563,7 @@ export class CustomerService {
     const isContinuousRenewal =
       previousEndDate !== null &&
       Math.abs(startDate.getTime() - new Date(previousEndDate).getTime()) <=
-      ONE_DAY_MS;
+        ONE_DAY_MS;
 
     // The effective start_date written to the DB:
     //   – continuous → keep original first start_date
@@ -1722,7 +1824,8 @@ export class CustomerService {
         ? (selectedDays ?? []).map((d) => d.toUpperCase())
         : null;
     const isAllowedDay = (date: Date) =>
-      !selectedDaysUpper || selectedDaysUpper.includes(weekdayMap[date.getDay()]);
+      !selectedDaysUpper ||
+      selectedDaysUpper.includes(weekdayMap[date.getDay()]);
 
     const newDates: Date[] = [];
     const cursor = new Date(pauseEnd);
@@ -1886,7 +1989,7 @@ export class CustomerService {
       scheduleType === ScheduleType.MONTHLY
         ? ScheduleType.MONTHLY
         : scheduleType === ScheduleType.CUSTOM ||
-          (Array.isArray(selectedDays) && selectedDays.length > 0)
+            (Array.isArray(selectedDays) && selectedDays.length > 0)
           ? ScheduleType.CUSTOM
           : ScheduleType.EVERYDAY;
 
@@ -2093,7 +2196,14 @@ export class CustomerService {
    * ACTIVE | PAUSED | CANCELLED | INACTIVE status used in the admin-facing findOne(). Defaults
    * to active subscriptions only; pass status='all' to include paused/cancelled/inactive too.
    */
-  async getMySubscriptions(userId: string, status?: string) {
+  async getMySubscriptions(
+    userId: string,
+    status?: string,
+    page: number = 1,
+    limit: number = 20,
+  ) {
+    page = Math.max(1, Number(page) || 1);
+    limit = Math.min(100, Math.max(1, Number(limit) || 20));
     const customerProfile = await this.prisma.customerProfile.findUnique({
       where: { userId },
       include: {
@@ -2137,8 +2247,10 @@ export class CustomerService {
       ? withStatus
       : withStatus.filter((x) => x.computedStatus === 'ACTIVE');
 
+    const paged = filtered.slice((page - 1) * limit, page * limit);
+
     return {
-      data: filtered.map(({ sub, computedStatus }) => ({
+      data: paged.map(({ sub, computedStatus }) => ({
         id: sub.id,
         messId: sub.messId,
         start_date: sub.start_date,
@@ -2158,30 +2270,33 @@ export class CustomerService {
         createdAt: sub.createdAt,
         plan: sub.plan
           ? {
-            id: sub.plan.id,
-            name: sub.plan.planName,
-            price: Number(sub.plan.price),
-            description: sub.plan.description,
-            isMonthlyPlan: sub.plan.isMonthlyPlan,
-            isDailyPlan: sub.plan.isDailyPlan,
-            images: sub.plan.images.map((img) => ({
-              url: img.url,
-              altText: img.altText,
-            })),
-          }
+              id: sub.plan.id,
+              name: sub.plan.planName,
+              price: Number(sub.plan.price),
+              description: sub.plan.description,
+              isMonthlyPlan: sub.plan.isMonthlyPlan,
+              isDailyPlan: sub.plan.isDailyPlan,
+              images: sub.plan.images.map((img) => ({
+                url: img.url,
+                altText: img.altText,
+              })),
+            }
           : null,
         address: sub.UserAddress
           ? {
-            id: sub.UserAddress.id,
-            name: sub.UserAddress.name,
-            street: sub.UserAddress.street,
-            townOrcity: sub.UserAddress.townOrcity,
-            postcode: sub.UserAddress.postcode,
-          }
+              id: sub.UserAddress.id,
+              name: sub.UserAddress.name,
+              street: sub.UserAddress.street,
+              townOrcity: sub.UserAddress.townOrcity,
+              postcode: sub.UserAddress.postcode,
+            }
           : null,
       })),
       meta: {
         total: filtered.length,
+        page,
+        limit,
+        totalPages: Math.ceil(filtered.length / limit),
       },
     };
   }
@@ -2238,7 +2353,7 @@ export class CustomerService {
       // Ensure cancellation start is at least 2 days from now
       const diffFromNowDays = Math.ceil(
         (cancelStartDate.getTime() - currentDate.getTime()) /
-        (1000 * 60 * 60 * 24),
+          (1000 * 60 * 60 * 24),
       );
       if (diffFromNowDays < 2) {
         throw new BadRequestException(
@@ -2495,7 +2610,10 @@ export class CustomerService {
    */
   async createSubscriptionForCustomer(dto: CreateSubscriptionForCustomerDto) {
     const {
-      customerProfileId: rawCustomerProfileId,
+      customerId,
+      customerProfileId,
+      userProfileId,
+      userId,
       planId,
       deliveryPartnerId,
       start_date,
@@ -2507,7 +2625,15 @@ export class CustomerService {
       address,
     } = dto;
 
-    // ─── 1. Resolve customer profile (accept CustomerProfile.id OR User.id) ───
+    const rawCustomerProfileId =
+      customerProfileId || userProfileId || customerId || userId;
+    if (!rawCustomerProfileId) {
+      throw new BadRequestException(
+        'customerProfileId or customerId is required',
+      );
+    }
+
+    // ─── 1. Resolve customer profile (accept CustomerProfile.id OR Customer.id) ───
     const customerProfile = await this.prisma.customerProfile.findFirst({
       where: {
         OR: [{ id: rawCustomerProfileId }, { userId: rawCustomerProfileId }],
@@ -2516,7 +2642,7 @@ export class CustomerService {
     });
     if (!customerProfile) {
       throw new BadRequestException(
-        'Customer profile not found. Provide a valid CustomerProfile.id or User.id.',
+        'Customer profile not found. Provide a valid CustomerProfile.id or Customer.id.',
       );
     }
 
@@ -2596,7 +2722,7 @@ export class CustomerService {
     // see resolvePlanSchedule's docstring.
     const requestedScheduleType =
       scheduleType === ScheduleType.CUSTOM ||
-        (Array.isArray(selectedDays) && selectedDays.length > 0)
+      (Array.isArray(selectedDays) && selectedDays.length > 0)
         ? ScheduleType.CUSTOM
         : ScheduleType.EVERYDAY;
 
@@ -2773,7 +2899,7 @@ export class CustomerService {
     });
     const totalDebitAll = Number(
       ledgerTotals.find((t) => t.type === LedgerEntryType.DEBIT)?._sum.amount ??
-      0,
+        0,
     );
     const totalCreditAll = Number(
       ledgerTotals.find((t) => t.type === LedgerEntryType.CREDIT)?._sum
@@ -2988,11 +3114,27 @@ export class CustomerService {
       },
     });
 
+    // Clean up any other PENDING subscription for this same plan (is_active: false,
+    // cancelled_on: null — created by choosePlan() but never activated because payment
+    // was never completed). Left alone, these linger forever since nothing but the
+    // Razorpay failure webhook ever clears them (see PaymentsService.handlePaymentFailure,
+    // which deletes the same way on a failed payment). Cascades to their Payments/ledger rows.
+    const pendingCleanup = await this.prisma.userSubscriptions.deleteMany({
+      where: {
+        id: { not: subscriptionId },
+        customerProfileId: subscription.CustomerProfile.id,
+        planId: subscription.planId,
+        is_active: false,
+        cancelled_on: null,
+      },
+    });
+
     return {
       message: 'Subscription fully cancelled',
       subscriptionId,
       remainingDeliveriesDeactivated: remainingDays,
       refundAmount,
+      pendingSubscriptionsRemoved: pendingCleanup.count,
       planType: subscription.plan.isMonthlyPlan ? 'monthly' : 'daily',
       note: subscription.plan.isMonthlyPlan
         ? 'No wallet refund for monthly plans'
@@ -3094,11 +3236,11 @@ export class CustomerService {
         partnerId: d.partnerId,
         partner: d.partner
           ? {
-            id: d.partner.id,
-            name: d.partner.user.name,
-            phone: d.partner.user.phone,
-            email: d.partner.user.email,
-          }
+              id: d.partner.id,
+              name: d.partner.user.name,
+              phone: d.partner.user.phone,
+              email: d.partner.user.email,
+            }
           : null,
         variations: (d.plan as any)?.Variation ?? [],
       })),
@@ -3291,8 +3433,8 @@ export class CustomerService {
       const selectedDaysUpper =
         subscription.scheduleType === ScheduleType.CUSTOM
           ? ((subscription.selectedDays as string[]) ?? []).map((d) =>
-            d.toUpperCase(),
-          )
+              d.toUpperCase(),
+            )
           : [];
       let chargeableDays = 0;
       const tempDate = new Date(rangeStart);

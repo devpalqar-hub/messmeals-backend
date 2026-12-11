@@ -33,6 +33,18 @@ import { OpenModule } from './open/open.module';
 import { CustomerAuthModule } from './customer-auth/customer-auth.module';
 import { MessBulkUploadModule } from './mess-bulk-upload/mess-bulk-upload.module';
 import { TransactionsModule } from './transactions/transactions.module';
+import { GeocodingModule } from './geocoding/geocoding.module';
+import { OnboardingOtpModule } from './onboarding-otp/onboarding-otp.module';
+import { BusinessesModule } from './businesses/businesses.module';
+import { LocationsModule } from './locations/locations.module';
+import { OffersModule } from './offers/offers.module';
+import { BrandingModule } from './branding/branding.module';
+import { UploadsModule } from './uploads/uploads.module';
+import { WebsitesModule } from './websites/websites.module';
+import { OnboardingModule } from './onboarding/onboarding.module';
+import { InvoicesModule } from './invoices/invoices.module';
+import { ReportsModule } from './reports/reports.module';
+import { DeliveryWorkModule } from './delivery-work/delivery-work.module';
 
 @Module({
   imports: [
@@ -40,6 +52,7 @@ import { TransactionsModule } from './transactions/transactions.module';
     CustomerModule,
     DeliveriesModule,
     DeliveryAgentModule,
+    DeliveryWorkModule,
     UserSubscriptionsModule,
     PlansModule,
     PrismaModule,
@@ -55,6 +68,8 @@ import { TransactionsModule } from './transactions/transactions.module';
     PaymentsModule,
     AnalyticsModule,
     BillingModule,
+    InvoicesModule,
+    ReportsModule,
     MenuModule,
     ExpenseCategoriesModule,
     ExpensesModule,
@@ -62,6 +77,15 @@ import { TransactionsModule } from './transactions/transactions.module';
     CustomerAuthModule,
     MessBulkUploadModule,
     TransactionsModule,
+    GeocodingModule,
+    OnboardingOtpModule,
+    BusinessesModule,
+    LocationsModule,
+    OffersModule,
+    BrandingModule,
+    UploadsModule,
+    WebsitesModule,
+    OnboardingModule,
     ServeStaticModule.forRoot({
       rootPath: join(process.cwd(), 'uploads'),
       serveRoot: '/uploads',
@@ -90,9 +114,6 @@ import { TransactionsModule } from './transactions/transactions.module';
           user: process.env.MAIL_USER,
           pass: process.env.MAIL_PASS,
         },
-      },
-      defaults: {
-        from: '"No Reply" <no-wishyougrowth@gmail.com>',
       },
       template: {
         dir: join(process.cwd(), 'src/templates'), // ✅ absolute path

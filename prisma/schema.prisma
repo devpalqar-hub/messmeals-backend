@@ -131,6 +131,10 @@ model User {
   messAdminProfile       MessAdminProfile?
   expenses               Expense[]
 
+  // Onboarding relations
+  websiteOfferClaims WebsiteOfferClaim[]
+  onboardingSessions OnboardingSession[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
@@ -192,6 +196,10 @@ model UserSubscriptions {
   discountedPrice          Decimal      @default(0.00)
   deliveryPartnerProfileId String?
   userAddressId            String?
+  /// Delivery address for this subscription (set by POST /customer/register-user).
+  address                  String?      @db.LongText
+  /// Delivery location "lat,lng" for this subscription — used for delivery route optimisation.
+  latitude_logitude        String?
   planId                   String
   messId                   String
   is_active                Boolean      @default(true)
@@ -199,21 +207,24 @@ model UserSubscriptions {
   customerProfileId        String?
   deliveryPriority         Int?
 
-  createdAt DateTime @default(now())
+  createdAt DateTime  @default(now())
+  /// Soft-delete timestamp. NULL = active; non-NULL = deleted.
+  deletedAt DateTime?
 
   isActive Boolean @default(true)
 
-  DeliveryPartnerProfile DeliveryPartnerProfile? @relation(fields: [deliveryPartnerProfileId], references: [id])
-  plan                   Plans                   @relation(fields: [planId], references: [id], onDelete: Cascade)
-  CustomerProfile        CustomerProfile?        @relation(fields: [customerProfileId], references: [id], onDelete: Cascade)
-  mess                   Mess                    @relation(fields: [messId], references: [id], onDelete: Cascade)
-  UserAddress            UserAddress?            @relation(fields: [userAddressId], references: [id])
-  deliveries             Deliveries[]
-  payments               Payments[]
-  ledgerTransactions     CustomerMessTransaction[]
+  DeliveryPartnerProfile   DeliveryPartnerProfile? @relation(fields: [deliveryPartnerProfileId], references: [id])
+  plan                     Plans                   @relation(fields: [planId], references: [id], onDelete: Cascade)
+  CustomerProfile          CustomerProfile?        @relation(fields: [customerProfileId], references: [id], onDelete: Cascade)
+  mess                     Mess                    @relation(fields: [messId], references: [id], onDelete: Cascade)
+  UserAddress              UserAddress?            @relation(fields: [userAddressId], references: [id])
+  deliveries               Deliveries[]
+  payments                 Payments[]
+  ledgerTransactions       CustomerMessTransaction[]
 
   @@unique([messId, deliveryPriority])
   @@index([messId, deliveryPriority])
+  @@index([deletedAt])
 }
 
 model DeliveryPartnerProfile {
@@ -236,15 +247,17 @@ model DeliveryPartnerProfile {
 }
 
 model Plans {
-  id          String   @id @default(uuid())
+  id          String    @id @default(uuid())
   planName    String
-  price       Decimal  @default(0.00)
+  price       Decimal   @default(0.00)
   minPrice    Decimal?
-  description String?  @db.Text
+  description String?   @db.Text
   messId      String
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-  mess        Mess     @relation(fields: [messId], references: [id], onDelete: Cascade)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  /// Soft-delete timestamp. NULL = active; non-NULL = deleted.
+  deletedAt   DateTime?
+  mess        Mess      @relation(fields: [messId], references: [id], onDelete: Cascade)
 
   isMonthlyPlan Boolean @default(false)
   isDailyPlan   Boolean @default(true)
@@ -271,16 +284,21 @@ model Plans {
   Variation         Variation[]
   Enquiry           Enquiry[]
   menus             Menu[]
+  planPricing       PlanPricing?
+
+  @@index([deletedAt])
 }
 
 model PlanImages {
-  id        String   @id @default(uuid())
+  id        String    @id @default(uuid())
   planId    String
   url       String
   altText   String?
-  sortOrder Int      @default(0)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  sortOrder Int       @default(0)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  /// Soft-delete timestamp. NULL = active; non-NULL = deleted.
+  deletedAt DateTime?
 
   plan Plans @relation(fields: [planId], references: [id], onDelete: Cascade)
 
@@ -334,6 +352,8 @@ model DeliveryVariation {
   status      VariationStatus @default(PENDING)
   createdAt   DateTime        @default(now())
   updatedAt   DateTime        @updatedAt
+  /// Soft-delete timestamp. NULL = active; non-NULL = deleted.
+  deletedAt   DateTime?
 
   delivery  Deliveries @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
   variation Variation  @relation(fields: [variationId], references: [id], onDelete: Cascade)
@@ -356,8 +376,10 @@ model Deliveries {
   createdAt      DateTime        @default(now())
   updatedAt      DateTime        @updatedAt
 
-  isActive Boolean @default(true)
-  sequence Int?    @default(0)
+  isActive  Boolean   @default(true)
+  sequence  Int?      @default(0)
+  /// Soft-delete timestamp. NULL = active; non-NULL = deleted.
+  deletedAt DateTime?
 
   customer           CustomerProfile         @relation(fields: [customerId], references: [id], onDelete: Cascade)
   plan               Plans                   @relation(fields: [planId], references: [id], onDelete: Cascade)
@@ -367,6 +389,8 @@ model Deliveries {
   deliveryVariations DeliveryVariation[]
   deliveryAssignment DeliveryAssignment?
   ledgerTransactions CustomerMessTransaction[]
+
+  @@index([deletedAt])
 }
 
 model Mess {
@@ -430,6 +454,13 @@ model Mess {
   expenses          Expense[]
 
   ledgerTransactions CustomerMessTransaction[]
+
+  // Onboarding relations
+  businessLocation   BusinessLocation?
+  businessBranding   BusinessBranding?
+  websiteOfferClaim  WebsiteOfferClaim?
+  onboardingSession  OnboardingSession?
+  website            Website?
 }
 
 /// Per-(customer, mess) billing ledger — see LedgerEntryType/LedgerEntryReason for the
@@ -450,6 +481,8 @@ model CustomerMessTransaction {
   balanceAfter      Decimal
   note              String?
   createdAt         DateTime          @default(now())
+  /// Soft-delete timestamp. NULL = active; non-NULL = deleted.
+  deletedAt         DateTime?
 
   relatedTransactionId String?
 
@@ -611,6 +644,8 @@ model Payments {
   processedAt       DateTime?
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
+  /// Soft-delete timestamp. NULL = active; non-NULL = deleted.
+  deletedAt         DateTime?
 
   userSubscriptions UserSubscriptions @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
 }
@@ -727,9 +762,11 @@ model Enquiry {
 
   plan Plans? @relation(fields: [planId], references: [id], onDelete: Cascade)
 
-  messname String?
-  district String?
-  pincode  String?
+  messname  String?
+  district  String?
+  pincode   String?
+  /// Soft-delete timestamp. NULL = active; non-NULL = deleted.
+  deletedAt DateTime?
 
   mess      Mess?    @relation(fields: [messId], references: [id])
   createdAt DateTime @default(now())
@@ -770,4 +807,473 @@ model DeliveryAssignment {
   variations        Variation[]
 
   @@index([deliveryPartnerId])
+}
+
+// ============================================================
+// MESSMEALS ONBOARDING – New models added for the v1 onboarding
+// flow. All existing models above are UNCHANGED.
+// ============================================================
+
+/// Supported countries for kitchen location selection.
+/// IN = India, AE = United Arab Emirates, QA = Qatar.
+enum SupportedCountry {
+  IN
+  AE
+  QA
+}
+
+/// Billing periods for subscription plans.
+enum BillingPeriod {
+  MONTHLY
+  DAILY
+}
+
+/// Onboarding stages in sequence.
+enum OnboardingStage {
+  PHONE_VERIFICATION
+  BUSINESS_DETAILS
+  LOCATION
+  WEBSITE_OFFER
+  BRANDING
+  WEBSITE_IMAGES
+  MENU_DETAILS
+  MENU_DAYS
+  DAILY_DISHES
+  PLAN_DETAILS
+  PRICING
+  AVAILABILITY
+  PLAN_CREATED
+  WEBSITE_GENERATION
+  WEBSITE_READY
+  COMPLETED
+}
+
+/// Status for onboarding session.
+enum OnboardingStatus {
+  IN_PROGRESS
+  COMPLETED
+  ABANDONED
+}
+
+/// Status for a website offer claim by a business owner.
+enum OfferClaimStatus {
+  CLAIMED
+  DISMISSED
+}
+
+/// Status for website generation/publishing.
+enum WebsiteStatus {
+  DRAFT
+  GENERATING
+  GENERATED
+  PUBLISHING
+  PUBLISHED
+  FAILED
+}
+
+/// Subdomain provisioning status for a website.
+enum ProvisioningStatus {
+  PENDING
+  RESERVED
+  ACTIVE
+  FAILED
+}
+
+/// Verification and SSL lifecycle status for custom domains.
+enum CustomDomainStatus {
+  PENDING
+  VERIFYING
+  VERIFIED
+  SSL_PENDING
+  ACTIVE
+  FAILED
+  DISCONNECTED
+}
+
+/// Status for a website generation job.
+enum GenerationJobStatus {
+  PENDING
+  GENERATING
+  COMPLETED
+  FAILED
+}
+
+/// Website theme options.
+enum WebsiteTheme {
+  DEFAULT
+  WARM
+  COOL
+  EARTHY
+  VIBRANT
+  MINIMAL
+  CUSTOM
+}
+
+/// Structured business location separate from the Mess.address free-text field.
+/// Determines currency and timezone server-side based on country.
+model BusinessLocation {
+  id          String          @id @default(uuid())
+  messId      String          @unique
+  country     SupportedCountry
+  currency    String          // INR / AED / QAR — set server-side from country
+  timezone    String          // Asia/Kolkata, Asia/Dubai, Asia/Qatar
+  building    String?         @db.Text   // building / street address
+  area        String?                   // area / locality
+  city        String
+  state       String
+  postalCode  String
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  mess Mess @relation(fields: [messId], references: [id], onDelete: Cascade)
+
+  @@map("business_locations")
+}
+
+/// Business branding configuration (theme, colors, logo, cover image).
+model BusinessBranding {
+  id              String       @id @default(uuid())
+  messId          String       @unique
+  displayName     String?
+  theme           WebsiteTheme @default(DEFAULT)
+  primaryColor    String?      // hex color e.g. #FF5733
+  secondaryColor  String?
+  logoUrl         String?      @db.Text
+  logoKey         String?      // S3 object key for deletion
+  coverUrl        String?      @db.Text
+  coverKey        String?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  mess         Mess          @relation(fields: [messId], references: [id], onDelete: Cascade)
+  galleryItems BrandingGallery[]
+
+  @@map("business_brandings")
+}
+
+/// Gallery images belonging to a business's branding.
+model BrandingGallery {
+  id          String   @id @default(uuid())
+  brandingId  String
+  url         String   @db.Text
+  s3Key       String?  // S3 object key for deletion
+  altText     String?
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  branding BusinessBranding @relation(fields: [brandingId], references: [id], onDelete: Cascade)
+
+  @@index([brandingId])
+  @@map("branding_gallery")
+}
+
+/// Configurable website offer (e.g., free website for first 200 businesses).
+/// Only one active config should exist — managed by superadmin.
+model WebsiteOfferConfig {
+  id              String   @id @default(uuid())
+  maxClaims       Int      @default(200)       // e.g. first 200 businesses
+  originalPrice   Decimal  @default(9999.00)   // displayed original price
+  promoPrice      Decimal  @default(0.00)      // promotional price
+  isEnabled       Boolean  @default(true)
+  totalClaimed    Int      @default(0)         // atomic counter
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  claims WebsiteOfferClaim[]
+
+  @@map("website_offer_configs")
+}
+
+/// Tracks whether each business has claimed or dismissed the website offer.
+model WebsiteOfferClaim {
+  id        String          @id @default(uuid())
+  userId    String
+  messId    String          @unique   // one claim record per business
+  configId  String
+  status    OfferClaimStatus
+  claimedAt DateTime?
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+
+  user   User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mess   Mess               @relation(fields: [messId], references: [id], onDelete: Cascade)
+  config WebsiteOfferConfig @relation(fields: [configId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("website_offer_claims")
+}
+
+/// OTP rate-limiting and session tracking for the new v1 onboarding OTP flow.
+/// Separate from the Enquiry-based OTP session used by the existing signup flow.
+model OtpSession {
+  id          String   @id @default(uuid())
+  phone       String
+  countryCode String   @default("IN")
+  sessionId   String?  // WA-uuid, 2factor.in session ID, or FALLBACK-uuid
+  otp         String?  // only stored for dev/fallback
+  expiresAt   DateTime
+  attempts    Int      @default(0)
+  verified    Boolean  @default(false)
+  lastSentAt  DateTime @default(now())
+  createdAt   DateTime @default(now())
+
+  @@index([phone])
+  @@map("otp_sessions")
+}
+
+/// Session store for WhatsApp Cloud API OTPs (which Meta sends without a built-in
+/// verification endpoint, unlike 2Factor's server-side VERIFY call).
+model WhatsAppOtpSession {
+  id                String   @id @default(uuid())
+  phone             String
+  normalizedPhone   String
+  otpHash           String   @db.VarChar(64)
+  providerMessageId String?
+  attempts          Int      @default(0)
+  maxAttempts       Int      @default(5)
+  verified          Boolean  @default(false)
+  expiresAt         DateTime
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([phone])
+  @@index([expiresAt])
+  @@map("whatsapp_otp_sessions")
+}
+
+/// Persistent onboarding session for each (user, mess) pair.
+/// Tracks the current stage and which stages have been completed.
+model OnboardingSession {
+  id               String          @id @default(uuid())
+  userId           String
+  messId           String?         @unique
+  currentStage     OnboardingStage @default(PHONE_VERIFICATION)
+  status           OnboardingStatus @default(IN_PROGRESS)
+  completedStages  Json            @default("[]")  // string[] of OnboardingStage
+  metadata         Json?           // arbitrary stage-specific data
+  completedAt      DateTime?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  user   User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mess   Mess? @relation(fields: [messId], references: [id], onDelete: Cascade)
+  events OnboardingEvent[]
+
+  @@index([userId])
+  @@map("onboarding_sessions")
+}
+
+/// Audit trail: one record per stage transition in an onboarding session.
+model OnboardingEvent {
+  id          String          @id @default(uuid())
+  sessionId   String
+  stage       OnboardingStage
+  eventType   String          // ENTERED | COMPLETED | FAILED | SKIPPED
+  metadata    Json?
+  createdAt   DateTime        @default(now())
+
+  session OnboardingSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
+  @@map("onboarding_events")
+}
+
+/// Dedicated pricing record for a subscription plan.
+/// Replaces the flat price/minPrice fields for the onboarding flow
+/// while keeping existing Plans.price intact for backward compat.
+model PlanPricing {
+  id              String       @id @default(uuid())
+  planId          String       @unique
+  billingPeriod   BillingPeriod @default(MONTHLY)
+  regularPrice    Decimal      @default(0.00)
+  discountEnabled Boolean      @default(false)
+  discountedPrice Decimal?
+  currency        String       @default("INR")  // INR / AED / QAR
+  savings         Decimal?     // calculated server-side
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  plan Plans @relation(fields: [planId], references: [id], onDelete: Cascade)
+
+  @@map("plan_pricings")
+}
+
+/// Generated website for a business.
+model Website {
+  id                  String              @id @default(uuid())
+  messId              String              @unique
+  slug                String              @unique
+  websiteUrl          String?             @db.Text
+  status              WebsiteStatus       @default(DRAFT)
+  provisioningStatus  ProvisioningStatus  @default(PENDING)
+  subdomainReservedAt DateTime?
+  publishedAt         DateTime?
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+
+  mess            Mess                  @relation(fields: [messId], references: [id], onDelete: Cascade)
+  generationJobs  WebsiteGenerationJob[]
+  customDomains   CustomDomain[]
+
+  @@map("websites")
+}
+
+/// Async website generation job record.
+model WebsiteGenerationJob {
+  id          String              @id @default(uuid())
+  websiteId   String
+  status      GenerationJobStatus @default(PENDING)
+  attempt     Int                 @default(1)
+  errorMessage String?            @db.Text
+  startedAt   DateTime?
+  completedAt DateTime?
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+
+  website Website @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+
+  @@index([websiteId])
+  @@map("website_generation_jobs")
+}
+
+/// Custom domain mapping for a business website (e.g. www.annapoorna.com)
+model CustomDomain {
+  id              String             @id @default(uuid())
+  websiteId       String
+  domain          String             @unique
+  status          CustomDomainStatus @default(PENDING)
+  verificationTxt String?            // TXT record value for DNS verification
+  verifiedAt      DateTime?
+  failureReason   String?            @db.Text
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  website Website @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+
+  @@index([websiteId])
+  @@map("custom_domains")
+}
+
+// ============================================================
+// DELIVERY PARTNER WORK MODULE – route optimisation + work sessions
+// (src/delivery-work). Additive only: these models reference existing
+// rows (Mess, DeliveryPartnerProfile, Variation, Deliveries,
+// DeliveryVariation) by id, without back-relations, so no existing
+// model above is changed.
+// ============================================================
+
+/// Which engine produced a route's stop order. GOOGLE = every chunk was optimised by
+/// the Google Routes API (TWO_WHEELER); HEURISTIC = local nearest-neighbour + 2-opt on
+/// straight-line distance (no API key / API failure); MIXED = some chunks of each.
+enum RouteProvider {
+  GOOGLE
+  HEURISTIC
+  MIXED
+}
+
+/// IN_PROGRESS = partner has started this variation's run; COMPLETED = every stop
+/// reached a terminal status; ENDED = partner closed the run early.
+enum DeliveryWorkSessionStatus {
+  IN_PROGRESS
+  COMPLETED
+  ENDED
+}
+
+/// One optimised route per (mess, partner-or-unassigned, variation, day). Stale routes are
+/// detected by `fingerprint` (hash of the in-scope delivery ids + coordinates) and rebuilt
+/// on read, so new subscriptions, partner transfers, pauses and cancellations reorder the
+/// affected lists automatically.
+model DeliveryRoutePlan {
+  id                   String        @id @default(uuid())
+  messId               String
+  /// DeliveryPartnerProfile.id, or "UNASSIGNED" for deliveries with no partner.
+  partnerKey           String
+  partnerId            String?
+  variationId          String
+  /// UTC midnight of the delivery day (same convention as Deliveries.date).
+  date                 DateTime
+  fingerprint          String        @db.VarChar(64)
+  provider             RouteProvider
+  originLat            Float?
+  originLng            Float?
+  totalDistanceMeters  Int           @default(0)
+  totalDurationSeconds Int           @default(0)
+  /// string[] of encoded polylines (one per Google request chunk), for drawing on a map.
+  polylines            Json?
+  optimizedAt          DateTime      @default(now())
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+
+  stops DeliveryRouteStop[]
+
+  @@unique([messId, partnerKey, variationId, date])
+  @@index([partnerId, date])
+  @@map("delivery_route_plans")
+}
+
+/// One stop (customer delivery) of a DeliveryRoutePlan, in visiting order.
+model DeliveryRouteStop {
+  id                  String   @id @default(uuid())
+  routePlanId         String
+  deliveryId          String
+  deliveryVariationId String
+  sequence            Int
+  latitude            Float?
+  longitude           Float?
+  /// false when the customer's address has no usable coordinates — listed last.
+  routable            Boolean  @default(true)
+  /// Travel from the previous stop (or the mess for the first pending stop) to this one.
+  legDistanceMeters   Int?
+  legDurationSeconds  Int?
+  createdAt           DateTime @default(now())
+
+  routePlan DeliveryRoutePlan @relation(fields: [routePlanId], references: [id], onDelete: Cascade)
+
+  @@unique([routePlanId, deliveryId])
+  @@index([routePlanId, sequence])
+  @@index([deliveryId])
+  @@map("delivery_route_stops")
+}
+
+/// A delivery partner's run for one variation (e.g. Lunch) on one day. Persists the
+/// partner's stage so the app can resume after a restart.
+model DeliveryWorkSession {
+  id                String                    @id @default(uuid())
+  partnerId         String
+  messId            String
+  variationId       String
+  date              DateTime
+  status            DeliveryWorkSessionStatus @default(IN_PROGRESS)
+  currentDeliveryId String?
+  totalStops        Int                       @default(0)
+  deliveredCount    Int                       @default(0)
+  undeliveredCount  Int                       @default(0)
+  cancelledCount    Int                       @default(0)
+  startedAt         DateTime                  @default(now())
+  completedAt       DateTime?
+  createdAt         DateTime                  @default(now())
+  updatedAt         DateTime                  @updatedAt
+
+  @@unique([partnerId, variationId, date])
+  @@index([partnerId, status])
+  @@map("delivery_work_sessions")
+}
+
+/// The partner's note for a stop marked UNDELIVERED or CANCELLED (one per meal stop).
+/// Removed again if the stop is later marked DELIVERED.
+model DeliveryStopNote {
+  id                  String          @id @default(uuid())
+  deliveryId          String
+  deliveryVariationId String          @unique
+  variationId         String
+  sessionId           String?
+  partnerId           String?
+  status              VariationStatus
+  note                String          @db.Text
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  @@index([deliveryId])
+  @@map("delivery_stop_notes")
 }
