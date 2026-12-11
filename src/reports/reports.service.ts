@@ -101,28 +101,14 @@ export class ReportsService {
     const messId = q.messId;
     const now = new Date();
 
-    const [
-      cur,
-      prev,
-      openingAgg,
-      closingAgg,
-      expenseRows,
-      newSubs,
-      activeSubs,
-      deliveryGroups,
-      customerBalances,
-    ] = await Promise.all([
-      this.periodFigures(messId, range),
-      this.periodFigures(messId, prevRange),
+    const cur = await this.periodFigures(messId, range);
+    const prev = await this.periodFigures(messId, prevRange);
+
+    const [openingAgg, expenseRows, newSubs] = await Promise.all([
       // Outstanding before the period start == dues "raised from previous".
       this.prisma.customerMessTransaction.groupBy({
         by: ['type'],
         where: { messId, deletedAt: null, createdAt: { lt: range.from } },
-        _sum: { amount: true },
-      }),
-      this.prisma.customerMessTransaction.groupBy({
-        by: ['type'],
-        where: { messId, deletedAt: null, createdAt: { lte: range.to } },
         _sum: { amount: true },
       }),
       this.prisma.expense.findMany({
@@ -137,6 +123,9 @@ export class ReportsService {
           createdAt: { gte: range.from, lte: range.to },
         },
       }),
+    ]);
+
+    const [activeSubs, deliveryGroups, customerBalances] = await Promise.all([
       this.prisma.userSubscriptions.count({
         where: {
           messId,
@@ -161,11 +150,9 @@ export class ReportsService {
       }),
     ]);
 
-    const bal = (rows: typeof openingAgg) =>
-      n(rows.find((r) => r.type === 'DEBIT')?._sum.amount) -
-      n(rows.find((r) => r.type === 'CREDIT')?._sum.amount);
-    const openingNet = bal(openingAgg);
-    const closingNet = bal(closingAgg);
+    const openingNet =
+      n(openingAgg.find((r) => r.type === 'DEBIT')?._sum.amount) -
+      n(openingAgg.find((r) => r.type === 'CREDIT')?._sum.amount);
 
     // Expense by category
     const catMap = new Map<string, any>();
@@ -207,13 +194,16 @@ export class ReportsService {
       }))
       .sort((a, b) => b.totalAmount - a.totalAmount);
 
-    // Customer dues (top 10)
+    // Customer dues (top 10) & closing net balance
     const perCustomer = new Map<string, number>();
+    let closingNet = 0;
     for (const row of customerBalances) {
       const sign = row.type === 'DEBIT' ? 1 : -1;
+      const delta = sign * n(row._sum.amount);
+      closingNet += delta;
       perCustomer.set(
         row.customerProfileId,
-        (perCustomer.get(row.customerProfileId) ?? 0) + sign * n(row._sum.amount),
+        (perCustomer.get(row.customerProfileId) ?? 0) + delta,
       );
     }
     const owing = [...perCustomer.entries()]

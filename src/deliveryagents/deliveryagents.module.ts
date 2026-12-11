@@ -1,7 +1,6 @@
 import { Module } from '@nestjs/common';
 import { DeliveryAgentService } from './deliveryagents.service';
 import { DeliveryAgentController } from './deliveryagents.controller';
-import { PrismaService } from '../prisma/prisma.service';
 import { JwtModule } from '@nestjs/jwt';
 import { UserModule } from 'src/user/user.module';
 
@@ -13,7 +12,7 @@ import { UserModule } from 'src/user/user.module';
       signOptions: { expiresIn: '7d' },
     }),
   ],
-  providers: [DeliveryAgentService, PrismaService],
+  providers: [DeliveryAgentService],
   controllers: [DeliveryAgentController],
   exports: [DeliveryAgentService],
 })
