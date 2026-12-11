@@ -8,6 +8,11 @@ import { normalizePhoneForWhatsApp as normalizeWhatsAppDigits } from './phone-ot
 /** Prefix used to identify WhatsApp OTP session IDs */
 export const WHATSAPP_SESSION_PREFIX = 'WA-';
 
+const WHATSAPP_API_VERSION = 'v21.0';
+const WHATSAPP_TEMPLATE_LANGUAGE = 'en_US';
+const OTP_EXPIRY_MINUTES = 10;
+const OTP_MAX_ATTEMPTS = 5;
+
 @Injectable()
 export class WhatsAppOtpService {
   private readonly logger = new Logger(WhatsAppOtpService.name);
@@ -29,8 +34,11 @@ export class WhatsAppOtpService {
     phone: string,
     options?: { countryCode?: string },
   ): Promise<{ sessionId: string; messageId: string }> {
-    const config = this.getConfig();
-    if (!config.accessToken || !config.phoneNumberId || !config.templateName) {
+    const accessToken = process.env.WHATSAPP_ACCESS_TOKEN?.trim();
+    const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
+    const templateName = process.env.WHATSAPP_TEMPLATE_NAME?.trim();
+
+    if (!accessToken || !phoneNumberId || !templateName) {
       throw new Error('WhatsApp Cloud API configuration is incomplete');
     }
 
@@ -41,7 +49,7 @@ export class WhatsAppOtpService {
     const rawSessionId = randomUUID();
     const otp = String(randomInt(100000, 1000000));
     const otpHash = this.hashOtp(rawSessionId, otp);
-    const expiresAt = new Date(Date.now() + config.expiryMinutes * 60 * 1000);
+    const expiresAt = new Date(Date.now() + OTP_EXPIRY_MINUTES * 60 * 1000);
 
     await this.prisma.whatsAppOtpSession.create({
       data: {
@@ -50,36 +58,31 @@ export class WhatsAppOtpService {
         normalizedPhone,
         otpHash,
         expiresAt,
-        maxAttempts: config.maxAttempts,
+        maxAttempts: OTP_MAX_ATTEMPTS,
       },
     });
 
-    const components: Array<Record<string, unknown>> = [
-      {
-        type: 'body',
-        parameters: [{ type: 'text', text: otp }],
-      },
-    ];
-
-    if (config.includeButton) {
-      components.push({
-        type: 'button',
-        sub_type: 'url',
-        index: '0',
-        parameters: [{ type: 'text', text: otp }],
-      });
-    }
-
-    const url = `https://graph.facebook.com/${config.apiVersion}/${config.phoneNumberId}/messages`;
+    const url = `https://graph.facebook.com/${WHATSAPP_API_VERSION}/${phoneNumberId}/messages`;
     const payload = {
       messaging_product: 'whatsapp',
       recipient_type: 'individual',
       to: normalizedPhone,
       type: 'template',
       template: {
-        name: config.templateName,
-        language: { code: config.templateLanguage },
-        components,
+        name: templateName,
+        language: { code: WHATSAPP_TEMPLATE_LANGUAGE },
+        components: [
+          {
+            type: 'body',
+            parameters: [{ type: 'text', text: otp }],
+          },
+          {
+            type: 'button',
+            sub_type: 'url',
+            index: '0',
+            parameters: [{ type: 'text', text: otp }],
+          },
+        ],
       },
     };
 
@@ -87,7 +90,7 @@ export class WhatsAppOtpService {
       this.logger.log(`Sending OTP via WhatsApp to ${normalizedPhone}`);
       const { data } = await axios.post(url, payload, {
         headers: {
-          Authorization: `Bearer ${config.accessToken}`,
+          Authorization: `Bearer ${accessToken}`,
           'Content-Type': 'application/json',
         },
         timeout: 10000,
@@ -228,32 +231,4 @@ export class WhatsAppOtpService {
     }
     return timingSafeEqual(actual, expected);
   }
-
-  private getConfig() {
-    return {
-      accessToken: process.env.WHATSAPP_ACCESS_TOKEN?.trim(),
-      phoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID?.trim(),
-      templateName: process.env.WHATSAPP_TEMPLATE_NAME?.trim(),
-      templateLanguage:
-        process.env.WHATSAPP_TEMPLATE_LANGUAGE?.trim() || 'en_US',
-      apiVersion: process.env.WHATSAPP_API_VERSION?.trim() || 'v21.0',
-      includeButton:
-        process.env.WHATSAPP_TEMPLATE_INCLUDE_BUTTON?.trim().toLowerCase() !==
-        'false',
-      expiryMinutes: this.parsePositiveInt(
-        process.env.WHATSAPP_OTP_EXPIRY_MINUTES,
-        10,
-      ),
-      maxAttempts: this.parsePositiveInt(
-        process.env.WHATSAPP_OTP_MAX_ATTEMPTS,
-        5,
-      ),
-    };
-  }
-
-  private parsePositiveInt(value: string | undefined, fallback: number): number {
-    const parsed = Number.parseInt(value ?? '', 10);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
-  }
 }
-
