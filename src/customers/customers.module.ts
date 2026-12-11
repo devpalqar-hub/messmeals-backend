@@ -2,7 +2,6 @@ import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { CustomerService } from './customers.service';
 import { CustomerController } from './customers.controller';
-import { PrismaService } from 'src/prisma/prisma.service';
 import { UserModule } from 'src/user/user.module';
 import { PaymentsModule } from 'src/payments/payments.module';
 import { TransactionsModule } from 'src/transactions/transactions.module';
@@ -17,7 +16,7 @@ import { TransactionsModule } from 'src/transactions/transactions.module';
       signOptions: { expiresIn: '7d' },
     }),
   ],
-  providers: [CustomerService, PrismaService],
+  providers: [CustomerService],
   controllers: [CustomerController],
   exports: [CustomerService],
 })
