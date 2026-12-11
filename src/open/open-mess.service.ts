@@ -45,29 +45,75 @@ export class OpenMessService {
     return arr;
   }
 
-  private lowestActivePlanPrice(
-    plans: {
-      isActive: boolean;
-      price: Prisma.Decimal;
-      minPrice: Prisma.Decimal | null;
-    }[],
-  ): number | null {
-    const active = plans.filter((p) => p.isActive !== false);
-    if (!active.length) return null;
-
-    const lowest = active.sort(
-      (a, b) => Number(a.price.toString()) - Number(b.price.toString()),
-    )[0];
-
+  private resolveEffectivePlanPrice(plan: {
+    price: Prisma.Decimal;
+    minPrice: Prisma.Decimal | null;
+  }): number {
     return Number(
-      lowest.minPrice ? lowest.minPrice.toString() : lowest.price.toString(),
+      plan.minPrice !== null && plan.minPrice !== undefined
+        ? plan.minPrice.toString()
+        : plan.price.toString(),
     );
   }
 
+  private resolvePlanType(plan: {
+    isDailyPlan: boolean;
+    isMonthlyPlan: boolean;
+  }): 'DAILY' | 'MONTHLY' | null {
+    if (plan.isDailyPlan && !plan.isMonthlyPlan) return 'DAILY';
+    if (plan.isMonthlyPlan && !plan.isDailyPlan) return 'MONTHLY';
+    if (plan.isDailyPlan) return 'DAILY';
+    if (plan.isMonthlyPlan) return 'MONTHLY';
+    return null;
+  }
+
+  private lowestActivePlan(
+    plans: {
+      isActive: boolean;
+      deletedAt?: Date | null;
+      price: Prisma.Decimal;
+      minPrice: Prisma.Decimal | null;
+      isDailyPlan: boolean;
+      isMonthlyPlan: boolean;
+    }[],
+    planType?: 'DAILY' | 'MONTHLY',
+  ): {
+    startingPlanPrice: number | null;
+    startingPlanType: 'DAILY' | 'MONTHLY' | null;
+  } {
+    const active = plans.filter((p) => {
+      if (p.isActive === false || p.deletedAt) return false;
+      if (planType === 'DAILY') return p.isDailyPlan;
+      if (planType === 'MONTHLY') return p.isMonthlyPlan;
+      return true;
+    });
+    if (!active.length) {
+      return { startingPlanPrice: null, startingPlanType: null };
+    }
+
+    const lowest = [...active].sort(
+      (a, b) =>
+        this.resolveEffectivePlanPrice(a) - this.resolveEffectivePlanPrice(b),
+    )[0];
+
+    return {
+      startingPlanPrice: this.resolveEffectivePlanPrice(lowest),
+      startingPlanType: planType ?? this.resolvePlanType(lowest),
+    };
+  }
+
   /// Shapes one mess record into the flat public-listing card shape.
-  private toListingCard(mess: any, distanceKm: number | null) {
+  private toListingCard(
+    mess: any,
+    distanceKm: number | null,
+    planType?: 'DAILY' | 'MONTHLY',
+  ) {
     const cover =
       (mess.images ?? []).find((img: any) => img.isCover) ?? mess.images?.[0];
+    const { startingPlanPrice, startingPlanType } = this.lowestActivePlan(
+      mess.plans ?? [],
+      planType,
+    );
 
     return {
       id: mess.id,
@@ -75,7 +121,8 @@ export class OpenMessService {
       messName: mess.name,
       logo: mess.icon ?? null,
       coverImage: cover?.url ?? null,
-      startingPlanPrice: this.lowestActivePlanPrice(mess.plans ?? []),
+      startingPlanPrice,
+      startingPlanType,
       totalSubscribers: mess._count?.UserSubscriptions ?? 0,
       address: {
         address: mess.address,
@@ -137,6 +184,7 @@ export class OpenMessService {
       where.plans = {
         some: {
           isActive: true,
+          deletedAt: null,
           ...(query.planType === 'DAILY'
             ? { isDailyPlan: true }
             : { isMonthlyPlan: true }),
@@ -149,7 +197,16 @@ export class OpenMessService {
       include: {
         images: true,
         foodTypes: true,
-        plans: { select: { isActive: true, price: true, minPrice: true } },
+        plans: {
+          select: {
+            isActive: true,
+            deletedAt: true,
+            price: true,
+            minPrice: true,
+            isDailyPlan: true,
+            isMonthlyPlan: true,
+          },
+        },
         // Total subscribers = customers with a currently-active subscription to any
         // plan of this mess (UserSubscriptions.is_active — the flag every other
         // subscription query in this codebase uses).
@@ -237,7 +294,7 @@ export class OpenMessService {
 
     return {
       data: paged.map(({ mess, distance }) =>
-        this.toListingCard(mess, distance),
+        this.toListingCard(mess, distance, query.planType),
       ),
       meta: {
         total,
