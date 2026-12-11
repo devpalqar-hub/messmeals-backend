@@ -27,7 +27,7 @@ import {
   format,
 } from 'date-fns';
 import { OtpVerifyDto } from './dto/otp-verify.dto';
-import { TwoFactorService } from 'src/twofactor/twofactor.service';
+import { OtpChannel, TwoFactorService } from 'src/twofactor/twofactor.service';
 import { SuperAdminLoginDto } from './dto/superadmin-login.dto';
 import { SuperAdminRegisterDto } from './dto/superadmin-register.dto';
 import {
@@ -117,35 +117,9 @@ export class AuthService {
       });
     }
 
-    // 🔹 OTP logic (unchanged)
+    // 🔹 OTP logic (WhatsApp default with 2Factor SMS fallback)
     if (process.env.NODE_ENV === 'PRODUCTION') {
-      const numbers = await this.prisma.phoneNumbers.findUnique({
-        where: { phone },
-      });
-
-      if (numbers) {
-        return {
-          message: 'OTP sent successfully',
-          sessionId: '2b37ee5f-41ee-4da6-abcf-d0702168c339',
-          otp: '123456',
-          status: 200,
-        };
-      }
-
-      const otpResponse = await this.otpservice.sendOtp(phone);
-      if (otpResponse._fallback) {
-        return {
-          message: 'OTP sent successfully',
-          sessionId: otpResponse.Details, // 'FALLBACK'
-          otp: otpResponse._fallbackOtp, // '759409'
-          status: 200,
-        };
-      }
-      return {
-        message: 'OTP sent successfully',
-        sessionId: otpResponse.Details,
-        status: 200,
-      };
+      return this.dispatchProductionOtp(phone, dto.channel);
     }
 
     return {
@@ -156,7 +130,7 @@ export class AuthService {
 
   //dummy otp of 123456 is given right now. after dlt registration change it to otp variable
   async sendOtpForLogin(loginDto: LoginDto) {
-    const { phone } = loginDto;
+    const { phone, channel } = loginDto;
     // Customers live in their own `Customer` table now — check both, since this
     // endpoint is shared by every role (login OTP request only, no role known yet).
     const [customer, user] = await Promise.all([
@@ -165,79 +139,15 @@ export class AuthService {
     ]);
     if (!customer && !user) {
       throw new UnauthorizedException('User not found');
-    }
-    // if (process.env.NODE_ENV === 'STAGING') {
-    //     const numbers = await this.prisma.phoneNumbers.findUnique({
-    //         where: { phone: phone }
-    //     })
-    //     if (!numbers) {
-    //         throw new NotFoundException("Phone Number Not Found")
-    //     }
-    //     return {
-    //         message: 'OTP sent successfully',
-    //         sessionId: "2b37ee5f-41ee-4da6-abcf-d0702168c339",
-    //         otp: "123456",
-    //         status: 200,
-    //     };
-    // }
-    else if (process.env.NODE_ENV === 'PRODUCTION') {
-      const numbers = await this.prisma.phoneNumbers.findUnique({
-        where: { phone: phone },
-      });
-      if (numbers) {
-        return {
-          message: 'OTP sent successfully',
-          sessionId: '2b37ee5f-41ee-4da6-abcf-d0702168c339',
-          otp: '123456',
-          status: 200,
-        };
-      }
-      const otpResponse = await this.otpservice.sendOtp(phone);
-      if (otpResponse._fallback) {
-        return {
-          message: 'OTP sent successfully',
-          sessionId: otpResponse.Details, // 'FALLBACK'
-          otp: otpResponse._fallbackOtp, // '759409'
-          status: 200,
-        };
-      }
-      return {
-        message: 'OTP sent successfully',
-        sessionId: otpResponse.Details,
-        status: 200,
-      };
+    } else if (process.env.NODE_ENV === 'PRODUCTION') {
+      return this.dispatchProductionOtp(phone, channel);
     }
   }
 
   async verifyOtp(dto: OtpVerifyDto) {
     const { phone, sessionId, otp } = dto;
-    // if (process.env.NODE_ENV === 'STAGING') {
-    //     const numbers = await this.prisma.phoneNumbers.findUnique({
-    //         where: { phone: phone }
-    //     })
-    //     if (!numbers) {
-    //         throw new NotFoundException("Phone Number Not Found")
-    //     }
-    //     if (otp != "123456") {
-    //         throw new BadRequestException("Otp not correct")
-    //     }
-
-    // }
     if (process.env.NODE_ENV === 'PRODUCTION') {
-      const numbers = await this.prisma.phoneNumbers.findUnique({
-        where: { phone: phone },
-      });
-      if (!numbers) {
-        const verify = await this.otpservice.verifyOtp(sessionId, otp);
-
-        if (verify.Status !== 'Success') {
-          throw new UnauthorizedException('Invalid OTP');
-        }
-      } else {
-        if (otp != '123456') {
-          throw new BadRequestException('Otp not correct');
-        }
-      }
+      await this.assertProductionOtp(phone, sessionId, otp);
     }
     // Step2. Customers live in their own `Customer` table — try that first (this
     // endpoint is the single shared login for every role, keyed only on phone).
@@ -416,30 +326,8 @@ export class AuthService {
 
     // Mirror existing OTP behavior, but keep a safe dev fallback.
     if (process.env.NODE_ENV === 'PRODUCTION') {
-      const numbers = await this.prisma.phoneNumbers.findUnique({
-        where: { phone },
-      });
-
-      if (numbers) {
-        // Store a lightweight internal OTP session marker so signup can resolve without a sessionId.
-        await this.prisma.enquiry.create({
-          data: {
-            name: ownerName,
-            email,
-            phone,
-            message: 'OTP_SESSION:bypass',
-            enquiryType: EnquiryType.MESS_OWNER,
-            messname: messName,
-          },
-        });
-        return {
-          message: 'OTP sent successfully',
-          otp: '123456',
-          status: 200,
-        };
-      }
-
-      const otpResponse = await this.otpservice.sendOtp(phone);
+      const { sessionId, ...clientPayload } =
+        await this.dispatchProductionOtp(phone, dto.channel);
 
       // Store sessionId internally (keyed by phone) so client does not need to manage it.
       await this.prisma.enquiry.create({
@@ -447,23 +335,13 @@ export class AuthService {
           name: ownerName,
           email,
           phone,
-          message: `OTP_SESSION:${otpResponse.Details}`,
+          message: `OTP_SESSION:${sessionId}`,
           enquiryType: EnquiryType.MESS_OWNER,
           messname: messName,
         },
       });
 
-      if (otpResponse._fallback) {
-        return {
-          message: 'OTP sent successfully',
-          otp: otpResponse._fallbackOtp, // '759409' — SMS gateway failed, use fallback OTP
-          status: 200,
-        };
-      }
-      return {
-        message: 'OTP sent successfully',
-        status: 200,
-      };
+      return clientPayload;
     }
 
     // Non-production (local/dev) fallback
@@ -521,20 +399,7 @@ export class AuthService {
 
     // 2) OTP verification first
     if (process.env.NODE_ENV === 'PRODUCTION') {
-      const numbers = await this.prisma.phoneNumbers.findUnique({
-        where: { phone },
-      });
-
-      if (!numbers) {
-        const verify = await this.otpservice.verifyOtp(sessionId, dto.otp);
-        if (verify.Status !== 'Success') {
-          throw new UnauthorizedException('Invalid OTP');
-        }
-      } else {
-        if (dto.otp !== '123456') {
-          throw new BadRequestException('Otp not correct');
-        }
-      }
+      await this.assertProductionOtp(phone, sessionId, dto.otp);
     } else {
       // dev fallback: accept only 123456
       if (dto.otp !== '123456') {
@@ -1316,46 +1181,8 @@ export class AuthService {
       });
     }
 
-    // if (process.env.NODE_ENV === 'STAGING') {
-    //     const numbers = await this.prisma.phoneNumbers.findUnique({
-    //         where: { phone: phone }
-    //     })
-    //     if (!numbers) {
-    //         throw new NotFoundException("Phone Number Not Found")
-    //     }
-    //     return {
-    //         message: 'OTP sent successfully',
-    //         sessionId: "2b37ee5f-41ee-4da6-abcf-d0702168c339",
-    //         otp: "123456",
-    //         status: 200,
-    //     };
-    // }
     if (process.env.NODE_ENV === 'PRODUCTION') {
-      const numbers = await this.prisma.phoneNumbers.findUnique({
-        where: { phone: phone },
-      });
-      if (numbers) {
-        return {
-          message: 'OTP sent successfully',
-          sessionId: '2b37ee5f-41ee-4da6-abcf-d0702168c339',
-          otp: '123456',
-          status: 200,
-        };
-      }
-      const otpResponse = await this.otpservice.sendOtp(phone);
-      if (otpResponse._fallback) {
-        return {
-          message: 'OTP sent successfully',
-          sessionId: otpResponse.Details, // 'FALLBACK'
-          otp: otpResponse._fallbackOtp, // '759409'
-          status: 200,
-        };
-      }
-      return {
-        message: 'OTP sent successfully',
-        sessionId: otpResponse.Details,
-        status: 200,
-      };
+      return this.dispatchProductionOtp(phone, dto.channel);
     }
   }
 
@@ -1419,46 +1246,60 @@ export class AuthService {
       });
     }
 
-    // if (process.env.NODE_ENV === 'STAGING') {
-    //     const numbers = await this.prisma.phoneNumbers.findUnique({
-    //         where: { phone: phone }
-    //     })
-    //     if (!numbers) {
-    //         throw new NotFoundException("Phone Number Not Found")
-    //     }
-    //     return {
-    //         message: 'OTP sent successfully',
-    //         sessionId: "2b37ee5f-41ee-4da6-abcf-d0702168c339",
-    //         otp: "123456",
-    //         status: 200,
-    //     };
-    // }
     if (process.env.NODE_ENV === 'PRODUCTION') {
-      const numbers = await this.prisma.phoneNumbers.findUnique({
-        where: { phone: phone },
-      });
-      if (numbers) {
-        return {
-          message: 'OTP sent successfully',
-          sessionId: '2b37ee5f-41ee-4da6-abcf-d0702168c339',
-          otp: '123456',
-          status: 200,
-        };
-      }
-      const otpResponse = await this.otpservice.sendOtp(phone);
-      if (otpResponse._fallback) {
-        return {
-          message: 'OTP sent successfully',
-          sessionId: otpResponse.Details, // 'FALLBACK'
-          otp: otpResponse._fallbackOtp, // '759409'
-          status: 200,
-        };
-      }
+      return this.dispatchProductionOtp(phone, dto.channel);
+    }
+  }
+
+  private async dispatchProductionOtp(phone: string, channel?: OtpChannel) {
+    const numbers = await this.prisma.phoneNumbers.findUnique({
+      where: { phone },
+    });
+    if (numbers) {
       return {
         message: 'OTP sent successfully',
-        sessionId: otpResponse.Details,
+        sessionId: '2b37ee5f-41ee-4da6-abcf-d0702168c339',
+        otp: '123456',
         status: 200,
       };
+    }
+
+    const otpResponse = await this.otpservice.sendOtp(phone, { channel });
+    if (otpResponse._fallback) {
+      return {
+        message: 'OTP sent successfully',
+        sessionId: otpResponse.Details, // 'FALLBACK'
+        otp: otpResponse._fallbackOtp, // '759409'
+        channel: otpResponse.channel,
+        fallbackUsed: otpResponse.fallbackUsed,
+        status: 200,
+      };
+    }
+
+    return {
+      message: 'OTP sent successfully',
+      sessionId: otpResponse.Details,
+      channel: otpResponse.channel,
+      fallbackUsed: otpResponse.fallbackUsed,
+      status: 200,
+    };
+  }
+
+  private async assertProductionOtp(
+    phone: string,
+    sessionId: string,
+    otp: string,
+  ) {
+    const numbers = await this.prisma.phoneNumbers.findUnique({
+      where: { phone },
+    });
+    if (!numbers) {
+      const verify = await this.otpservice.verifyOtp(sessionId, otp, phone);
+      if (verify.Status !== 'Success') {
+        throw new UnauthorizedException('Invalid OTP');
+      }
+    } else if (otp !== '123456') {
+      throw new BadRequestException('Otp not correct');
     }
   }
 

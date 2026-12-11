@@ -5,7 +5,11 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
-import { TwoFactorService } from 'src/twofactor/twofactor.service';
+import { OtpChannel, TwoFactorService } from 'src/twofactor/twofactor.service';
+import {
+  inferCountryCodeFromPhone,
+  isSupportedCountryCode,
+} from 'src/twofactor/phone-otp.util';
 import { JwtService } from '@nestjs/jwt';
 import { Role } from '@prisma/client';
 
@@ -27,10 +31,14 @@ export class OnboardingOtpService {
     private readonly jwtService: JwtService,
   ) {}
 
-  async sendOtp(phone: string, countryCode: string) {
-    if (!COUNTRY_META[countryCode]) {
+  async sendOtp(phone: string, countryCode?: string, channel?: OtpChannel) {
+    const resolvedCountryCode = countryCode
+      ? countryCode.trim().toUpperCase()
+      : inferCountryCodeFromPhone(phone);
+
+    if (!isSupportedCountryCode(resolvedCountryCode)) {
       throw new BadRequestException(
-        `Unsupported country code: ${countryCode}. Supported: IN, AE, QA`,
+        `Unsupported country code: ${countryCode}. Provide a valid 2-letter ISO country code.`,
       );
     }
 
@@ -53,14 +61,21 @@ export class OnboardingOtpService {
     const expiresAt = new Date(Date.now() + OTP_EXPIRY_MINUTES * 60 * 1000);
     let sessionId: string | undefined;
     let fallbackOtp: string | undefined;
+    let sentChannel: OtpChannel | 'fallback' | undefined;
+    let fallbackUsed: boolean | undefined;
 
     if (process.env.NODE_ENV === 'PRODUCTION') {
       const bypass = await this.prisma.phoneNumbers.findUnique({ where: { phone } });
       if (bypass) {
         fallbackOtp = '123456';
       } else {
-        const resp = await this.otpService.sendOtp(phone);
+        const resp = await this.otpService.sendOtp(phone, {
+          channel,
+          countryCode: resolvedCountryCode,
+        });
         sessionId = resp.Details;
+        sentChannel = resp.channel;
+        fallbackUsed = resp.fallbackUsed;
         if (resp._fallback) {
           fallbackOtp = resp._fallbackOtp;
         }
@@ -73,7 +88,7 @@ export class OnboardingOtpService {
       await this.prisma.otpSession.update({
         where: { id: existing.id },
         data: {
-          countryCode,
+          countryCode: resolvedCountryCode,
           sessionId,
           otp: fallbackOtp,
           expiresAt,
@@ -85,7 +100,7 @@ export class OnboardingOtpService {
       await this.prisma.otpSession.create({
         data: {
           phone,
-          countryCode,
+          countryCode: resolvedCountryCode,
           sessionId,
           otp: fallbackOtp,
           expiresAt,
@@ -99,8 +114,11 @@ export class OnboardingOtpService {
       message: 'OTP sent successfully',
       data: {
         phone,
+        countryCode: resolvedCountryCode,
         expiresIn: OTP_EXPIRY_MINUTES * 60,
         cooldown: RESEND_COOLDOWN_SECONDS,
+        ...(sentChannel ? { channel: sentChannel } : {}),
+        ...(fallbackUsed !== undefined ? { fallbackUsed } : {}),
       },
     };
 
@@ -111,14 +129,14 @@ export class OnboardingOtpService {
     return response;
   }
 
-  async resendOtp(phone: string, countryCode: string) {
+  async resendOtp(phone: string, countryCode?: string, channel?: OtpChannel) {
     const session = await this.prisma.otpSession.findFirst({
       where: { phone, verified: false },
       orderBy: { createdAt: 'desc' },
     });
 
     if (!session) {
-      return this.sendOtp(phone, countryCode);
+      return this.sendOtp(phone, countryCode, channel);
     }
 
     const secondsSince = Math.floor(
@@ -130,7 +148,7 @@ export class OnboardingOtpService {
       );
     }
 
-    return this.sendOtp(phone, countryCode);
+    return this.sendOtp(phone, countryCode ?? session.countryCode, channel);
   }
 
   async verifyOtp(phone: string, otp: string) {
@@ -162,7 +180,7 @@ export class OnboardingOtpService {
       if (bypass) {
         verified = otp === '123456';
       } else if (session.sessionId) {
-        const r = await this.otpService.verifyOtp(session.sessionId, otp);
+        const r = await this.otpService.verifyOtp(session.sessionId, otp, phone);
         verified = r.Status === 'Success';
       } else if (session.otp) {
         verified = otp === session.otp;

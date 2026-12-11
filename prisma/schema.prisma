@@ -1010,7 +1010,7 @@ model OtpSession {
   id          String   @id @default(uuid())
   phone       String
   countryCode String   @default("IN")
-  sessionId   String?  // 2factor.in session ID or FALLBACK-uuid
+  sessionId   String?  // WA-uuid, 2factor.in session ID, or FALLBACK-uuid
   otp         String?  // only stored for dev/fallback
   expiresAt   DateTime
   attempts    Int      @default(0)
@@ -1020,6 +1020,26 @@ model OtpSession {
 
   @@index([phone])
   @@map("otp_sessions")
+}
+
+/// Session store for WhatsApp Cloud API OTPs (which Meta sends without a built-in
+/// verification endpoint, unlike 2Factor's server-side VERIFY call).
+model WhatsAppOtpSession {
+  id                String   @id @default(uuid())
+  phone             String
+  normalizedPhone   String
+  otpHash           String   @db.VarChar(64)
+  providerMessageId String?
+  attempts          Int      @default(0)
+  maxAttempts       Int      @default(5)
+  verified          Boolean  @default(false)
+  expiresAt         DateTime
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([phone])
+  @@index([expiresAt])
+  @@map("whatsapp_otp_sessions")
 }
 
 /// Persistent onboarding session for each (user, mess) pair.

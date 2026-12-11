@@ -10,9 +10,9 @@ export class OnboardingOtpController {
   constructor(private readonly svc: OnboardingOtpService) {}
 
   @Post('otp/send')
-  @ApiOperation({ summary: 'Send OTP for onboarding', description: 'Sends a 6-digit OTP to the phone number. Supports IN, AE, QA.' })
+  @ApiOperation({ summary: 'Send OTP for onboarding', description: 'Sends a 6-digit OTP to any Indian or international phone number (WhatsApp default; international numbers always routed via WhatsApp; 2Factor SMS fallback for India +91).' })
   sendOtp(@Body() dto: SendOtpDto) {
-    return this.svc.sendOtp(dto.phone, dto.countryCode);
+    return this.svc.sendOtp(dto.phone, dto.countryCode, dto.channel);
   }
 
   @Post('otp/verify')
@@ -22,9 +22,9 @@ export class OnboardingOtpController {
   }
 
   @Post('otp/resend')
-  @ApiOperation({ summary: 'Resend OTP', description: 'Resends OTP with cooldown check.' })
+  @ApiOperation({ summary: 'Resend OTP', description: 'Resends OTP with cooldown check (WhatsApp default; international numbers always routed via WhatsApp).' })
   resendOtp(@Body() dto: ResendOtpDto) {
-    return this.svc.resendOtp(dto.phone, dto.countryCode ?? 'IN');
+    return this.svc.resendOtp(dto.phone, dto.countryCode, dto.channel);
   }
 
   @Get('me')

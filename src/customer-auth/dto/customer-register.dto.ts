@@ -1,5 +1,13 @@
-import { ApiProperty } from '@nestjs/swagger';
-import { IsEmail, IsNotEmpty, IsString, MinLength } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import {
+  IsEmail,
+  IsIn,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  MinLength,
+} from 'class-validator';
+import { OTP_CHANNELS, OtpChannel } from 'src/twofactor/twofactor.types';
 
 /// POST /customer-auth/register/send-otp — step 1 of customer registration. No DB write
 /// happens here — the customer profile is only created once these same details are
@@ -18,6 +26,16 @@ export class CustomerRegisterSendOtpDto {
   @ApiProperty({ example: 'jane@example.com' })
   @IsEmail()
   email: string;
+
+  @ApiPropertyOptional({
+    enum: OTP_CHANNELS,
+    default: 'whatsapp',
+    description:
+      'Preferred OTP channel. Defaults to whatsapp with automatic 2Factor SMS fallback.',
+  })
+  @IsOptional()
+  @IsIn(OTP_CHANNELS)
+  channel?: OtpChannel;
 }
 
 /// POST /customer-auth/register/verify-otp — step 2. Carries the same phone/name/email

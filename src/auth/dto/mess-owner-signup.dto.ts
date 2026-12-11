@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEmail, IsOptional, IsString } from 'class-validator';
+import { IsEmail, IsIn, IsOptional, IsString } from 'class-validator';
+import { OTP_CHANNELS, OtpChannel } from 'src/twofactor/twofactor.types';
 
 export class MessOwnerSignupDto {
   @ApiProperty({
@@ -159,4 +160,14 @@ export class MessOwnerSendOtpDto {
   @ApiProperty({ example: 'Annapoorna Mess' })
   @IsString()
   messName!: string;
+
+  @ApiPropertyOptional({
+    enum: OTP_CHANNELS,
+    default: 'whatsapp',
+    description:
+      'Preferred OTP channel. Defaults to whatsapp with automatic 2Factor SMS fallback.',
+  })
+  @IsOptional()
+  @IsIn(OTP_CHANNELS)
+  channel?: OtpChannel;
 }
