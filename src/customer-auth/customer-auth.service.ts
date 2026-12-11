@@ -145,8 +145,8 @@ export class CustomerAuthService {
     return this.buildAuthResponse(customer, 'Registered successfully');
   }
 
-  /// Sends an OTP to `phone`, honoring the same PRODUCTION/dev-fallback and
-  /// phoneNumbers-bypass conventions used across the rest of the auth module.
+  /// Sends an OTP to `phone`, dispatching live OTPs whenever WhatsApp or 2Factor
+  /// credentials are configured in `.env`, otherwise returning the dev fallback.
   private async dispatchOtp(
     phone: string,
     channel?: OtpChannel,
@@ -156,7 +156,7 @@ export class CustomerAuthService {
     channel?: OtpChannel | 'fallback';
     fallbackUsed?: boolean;
   }> {
-    if (process.env.NODE_ENV !== 'PRODUCTION') {
+    if (!this.otpService.isConfigured()) {
       return { sessionId: DEV_SESSION_ID, otp: DEV_OTP };
     }
 
@@ -188,7 +188,7 @@ export class CustomerAuthService {
 
   /// Throws unless `otp` is valid for `sessionId` (or the dev/bypass fallback OTP).
   private async assertOtp(phone: string, sessionId: string, otp: string) {
-    if (process.env.NODE_ENV !== 'PRODUCTION') {
+    if (!this.otpService.isConfigured()) {
       if (otp !== DEV_OTP) throw new BadRequestException('Otp not correct');
       return;
     }
