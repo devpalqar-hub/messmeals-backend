@@ -171,7 +171,8 @@ export class PlansService {
       where.messId = messId;
     }
     if (search) {
-      where.planName = { contains: search, mode: 'insensitive' };
+      // MySQL has no `mode: 'insensitive'`; case sensitivity comes from the column collation
+      where.planName = { contains: search };
     }
 
     const [plans, total] = await this.prisma.$transaction([
