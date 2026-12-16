@@ -135,6 +135,34 @@ export class CreateCustomerDto {
   deliveryType?: DeliveryType;
 
   @ApiPropertyOptional({
+    enum: ScheduleType,
+    example: 'EVERYDAY',
+    description:
+      'Alternative to deliveryType, which wins when both are sent. MONTHLY delivers ' +
+      'every day unless deliveryDays narrows it. Case-insensitive.',
+  })
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string'
+      ? value.trim() === ''
+        ? undefined
+        : value.trim().toUpperCase()
+      : value,
+  )
+  @IsOptional()
+  @IsEnum(ScheduleType, {
+    message: 'scheduleType must be EVERYDAY, CUSTOM or MONTHLY',
+  })
+  scheduleType?: ScheduleType;
+
+  @ApiPropertyOptional({
+    example: true,
+    description: 'Whether the new subscription is active. Defaults to true.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  is_active?: boolean;
+
+  @ApiPropertyOptional({
     example: '',
     description: 'Preferred delivery time (accepted, not stored yet).',
   })
@@ -187,6 +215,8 @@ export interface CreateCustomerInput {
   discount?: string | number;
   scheduleType?: ScheduleType;
   selectedDays?: string[];
+  /** UserSubscriptions.is_active — defaults to true. */
+  is_active?: boolean;
 }
 
 export class UpdateCustomerDto {
