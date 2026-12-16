@@ -2,7 +2,7 @@ export const OTP_CHANNELS = ['whatsapp', 'sms'] as const;
 export type OtpChannel = (typeof OTP_CHANNELS)[number];
 
 export interface SendOtpOptions {
-  /** Preferred OTP delivery channel. Defaults to 'whatsapp'. */
+  /** Accepted for older clients but ignored: every OTP goes over WhatsApp. */
   channel?: OtpChannel;
   /** Optional ISO country code ('IN' | 'AE' | 'QA') used when formatting local numbers for WhatsApp. */
   countryCode?: string;
@@ -11,10 +11,8 @@ export interface SendOtpOptions {
 export interface SendOtpResponse {
   Details: string;
   Status?: string;
-  channel?: OtpChannel | 'fallback';
+  channel?: OtpChannel;
   fallbackUsed?: boolean;
-  _fallback?: boolean;
-  _fallbackOtp?: string;
 }
 
 export interface VerifyOtpResponse {

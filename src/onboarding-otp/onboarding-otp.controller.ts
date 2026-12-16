@@ -10,7 +10,7 @@ export class OnboardingOtpController {
   constructor(private readonly svc: OnboardingOtpService) {}
 
   @Post('otp/send')
-  @ApiOperation({ summary: 'Send OTP for onboarding', description: 'Sends a 6-digit OTP to any Indian or international phone number (WhatsApp default; international numbers always routed via WhatsApp; 2Factor SMS fallback for India +91).' })
+  @ApiOperation({ summary: 'Send OTP for onboarding', description: 'Sends a 6-digit OTP to any Indian or international phone number over WhatsApp.' })
   sendOtp(@Body() dto: SendOtpDto) {
     return this.svc.sendOtp(dto.phone, dto.countryCode, dto.channel);
   }

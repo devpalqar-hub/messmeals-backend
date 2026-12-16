@@ -32,7 +32,7 @@ export class RegisterDto {
     enum: OTP_CHANNELS,
     default: 'whatsapp',
     description:
-      'Preferred OTP channel. Defaults to whatsapp with automatic 2Factor SMS fallback.',
+      'Ignored. OTPs are always sent over WhatsApp.',
   })
   @IsOptional()
   @IsIn(OTP_CHANNELS)
@@ -86,7 +86,7 @@ export class UserRegisterDto {
     enum: OTP_CHANNELS,
     default: 'whatsapp',
     description:
-      'Preferred OTP channel. Defaults to whatsapp with automatic 2Factor SMS fallback.',
+      'Ignored. OTPs are always sent over WhatsApp.',
   })
   @IsOptional()
   @IsIn(OTP_CHANNELS)
@@ -124,7 +124,7 @@ export class RegisterDeliveryAgentDto {
     enum: OTP_CHANNELS,
     default: 'whatsapp',
     description:
-      'Preferred OTP channel. Defaults to whatsapp with automatic 2Factor SMS fallback.',
+      'Ignored. OTPs are always sent over WhatsApp.',
   })
   @IsOptional()
   @IsIn(OTP_CHANNELS)

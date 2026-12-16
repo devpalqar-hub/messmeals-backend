@@ -23,7 +23,7 @@ export class SendOtpDto {
     enum: OTP_CHANNELS,
     default: 'whatsapp',
     description:
-      'Preferred OTP channel. Defaults to whatsapp (2Factor SMS fallback applies to India +91 only; international numbers always use WhatsApp).',
+      'Ignored. OTPs are always sent over WhatsApp.',
   })
   @IsOptional()
   @IsIn(OTP_CHANNELS)
@@ -60,7 +60,7 @@ export class ResendOtpDto {
     enum: OTP_CHANNELS,
     default: 'whatsapp',
     description:
-      'Preferred OTP channel. Defaults to whatsapp (international numbers always use WhatsApp).',
+      'Ignored. OTPs are always sent over WhatsApp.',
   })
   @IsOptional()
   @IsIn(OTP_CHANNELS)
