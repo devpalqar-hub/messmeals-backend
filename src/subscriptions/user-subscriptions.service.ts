@@ -154,9 +154,21 @@ export class UserSubscriptionsService {
       limit?: number;
       messId?: string;
       isActive?: boolean;
+      customerId?: string;
+      customerProfileId?: string;
+      userProfileId?: string;
+      userId?: string;
     },
   ) {
-    const { page, limit, isActive } = params;
+    const {
+      page,
+      limit,
+      isActive,
+      customerId,
+      customerProfileId,
+      userProfileId,
+      userId,
+    } = params;
     const where: any = {};
 
     /**
@@ -186,12 +198,21 @@ export class UserSubscriptionsService {
         break;
       }
 
-      case Role.USER:
-        if (!user.customerProfileId) {
+      case Role.USER: {
+        let profileId = user.customerProfileId;
+        if (!profileId && user.id) {
+          const profile = await this.prisma.customerProfile.findUnique({
+            where: { userId: user.id },
+            select: { id: true },
+          });
+          profileId = profile?.id;
+        }
+        if (!profileId) {
           throw new ForbiddenException('Customer profile not found');
         }
-        where.customerProfileId = user.customerProfileId;
+        where.customerProfileId = profileId;
         break;
+      }
 
       default:
         throw new ForbiddenException('Invalid role');
@@ -202,6 +223,22 @@ export class UserSubscriptionsService {
      */
     if (isActive !== undefined) {
       where.isActive = isActive;
+    }
+
+    const effectiveProfileId = customerProfileId || userProfileId;
+    if (effectiveProfileId) {
+      where.customerProfileId = effectiveProfileId;
+    } else if (customerId || userId) {
+      const targetUserId = customerId || userId;
+      const profile = await this.prisma.customerProfile.findUnique({
+        where: { userId: targetUserId },
+        select: { id: true },
+      });
+      if (profile) {
+        where.customerProfileId = profile.id;
+      } else {
+        where.customerProfileId = targetUserId;
+      }
     }
 
     return paginate({
@@ -244,7 +281,18 @@ export class UserSubscriptionsService {
       include: {
         plan: true,
         mess: true,
-        CustomerProfile: true,
+        CustomerProfile: {
+          include: {
+            user: {
+              select: {
+                id: true,
+                name: true,
+                phone: true,
+                email: true,
+              },
+            },
+          },
+        },
         UserAddress: true,
         DeliveryPartnerProfile: true,
         deliveries: true,
@@ -295,10 +343,28 @@ export class UserSubscriptionsService {
       throw new BadRequestException('Invalid end_date');
     }
 
+    const {
+      customerId: _cId,
+      userId: _uId,
+      userProfileId: _upId,
+      customerProfileId,
+      ...restDto
+    } = dto;
+
+    let targetProfileId = customerProfileId || _upId;
+    if (!targetProfileId && (_cId || _uId)) {
+      const p = await this.prisma.customerProfile.findUnique({
+        where: { userId: _cId || _uId },
+        select: { id: true },
+      });
+      targetProfileId = p?.id;
+    }
+
     const updated = await this.prisma.userSubscriptions.update({
       where: { id },
       data: {
-        ...dto,
+        ...restDto,
+        ...(targetProfileId ? { customerProfileId: targetProfileId } : {}),
 
         start_date: startDate,
         end_date: endDate,

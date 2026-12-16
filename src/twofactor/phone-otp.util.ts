@@ -377,4 +377,3 @@ export function normalizePhoneForWhatsApp(
 
   return combined;
 }
-

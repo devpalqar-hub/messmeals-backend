@@ -7,6 +7,8 @@ import {
   Param,
   Body,
   Query,
+  DefaultValuePipe,
+  ParseIntPipe,
   ParseUUIDPipe,
   Req,
   UseGuards,
@@ -14,6 +16,7 @@ import {
 import { DeliveriesService } from './deliveries.service';
 import { CreateDeliveryDto } from './dto/create-delivery.dto';
 import { UpdateDeliveryDto } from './dto/update-delivery.dto';
+import { UpdateDeliveryAddressDto } from './dto/update-delivery-address.dto';
 import { UpdateDeliverySequenceDto } from './dto/update-delivery-sequence.dto';
 import {
   UpdateDeliveryStatusDto,
@@ -74,6 +77,16 @@ export class DeliveriesController {
     required: false,
     description: 'Filter by exact date (YYYY-MM-DD)',
   })
+  @ApiQuery({
+    name: 'startDate',
+    required: false,
+    description: 'Filter deliveries starting from date (YYYY-MM-DD)',
+  })
+  @ApiQuery({
+    name: 'endDate',
+    required: false,
+    description: 'Filter deliveries up to date (YYYY-MM-DD)',
+  })
   @ApiQuery({ name: 'messId', required: false })
   @ApiQuery({ name: 'partnerId', required: false })
   @ApiQuery({
@@ -99,6 +112,8 @@ export class DeliveriesController {
     @Query('limit') limit?: number | string,
     @Query('status') status?: DeliveryStatus,
     @Query('date') date?: string,
+    @Query('startDate') startDate?: string,
+    @Query('endDate') endDate?: string,
     @Query('messId') messId?: string,
     @Query('partnerId') partnerId?: string,
     @Query('variationId') variationId?: string,
@@ -111,6 +126,8 @@ export class DeliveriesController {
         limit,
         status,
         date,
+        startDate,
+        endDate,
         messId,
         partnerId,
         variationId,
@@ -134,6 +151,16 @@ export class DeliveriesController {
     required: false,
     description: 'Filter by exact date (YYYY-MM-DD)',
   })
+  @ApiQuery({
+    name: 'startDate',
+    required: false,
+    description: 'Filter deliveries starting from date (YYYY-MM-DD)',
+  })
+  @ApiQuery({
+    name: 'endDate',
+    required: false,
+    description: 'Filter deliveries up to date (YYYY-MM-DD)',
+  })
   @ApiQuery({ name: 'messId', required: false })
   @ApiQuery({ name: 'partnerId', required: false })
   @ApiQuery({ name: 'variationId', required: false })
@@ -148,6 +175,8 @@ export class DeliveriesController {
     @Req() req: any,
     @Query('status') status?: DeliveryStatus,
     @Query('date') date?: string,
+    @Query('startDate') startDate?: string,
+    @Query('endDate') endDate?: string,
     @Query('messId') messId?: string,
     @Query('partnerId') partnerId?: string,
     @Query('variationId') variationId?: string,
@@ -155,7 +184,17 @@ export class DeliveriesController {
     @Query('subscriptionId') subscriptionId?: string,
   ) {
     return this.deliveriesService.getSummary(
-      { status, date, messId, partnerId, variationId, search, subscriptionId },
+      {
+        status,
+        date,
+        startDate,
+        endDate,
+        messId,
+        partnerId,
+        variationId,
+        search,
+        subscriptionId,
+      },
       req.user,
     );
   }
@@ -184,6 +223,16 @@ export class DeliveriesController {
     description: 'Filter by exact delivery date (YYYY-MM-DD)',
   })
   @ApiQuery({
+    name: 'startDate',
+    required: false,
+    description: 'Filter delivery variations starting from date (YYYY-MM-DD)',
+  })
+  @ApiQuery({
+    name: 'endDate',
+    required: false,
+    description: 'Filter delivery variations up to date (YYYY-MM-DD)',
+  })
+  @ApiQuery({
     name: 'messId',
     required: false,
     description: 'Mess filter (SUPERADMIN only)',
@@ -209,6 +258,30 @@ export class DeliveriesController {
     @Query() query: ListDeliveryVariationsQueryDto,
   ) {
     return this.deliveriesService.findAllVariations(query, req.user);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.USER)
+  @ApiOperation({
+    summary: "Update a delivery's address location",
+    description:
+      "Updates only the latitude/longitude (and optionally the map location link) of the " +
+      "address linked to this delivery's subscription. Only the customer who owns the " +
+      'delivery may update it, and only that one address row is changed — no other address ' +
+      'fields (street, postcode, etc.) are touched.',
+  })
+  @ApiParam({ name: 'id', description: 'Delivery UUID' })
+  @Patch(':id/update-address')
+  updateDeliveryAddress(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: UpdateDeliveryAddressDto,
+    @Req() req: any,
+  ) {
+    return this.deliveriesService.updateDeliveryAddressLocation(
+      id,
+      req.user.customerProfileId,
+      dto,
+    );
   }
 
   // ✅ GET by ID
@@ -461,13 +534,19 @@ export class DeliveriesController {
   })
   @ApiParam({ name: 'partnerId', description: 'Delivery partner UUID' })
   @Get('partner/:partnerId/subscriptions')
+  @ApiQuery({ name: 'page', required: false, description: 'Page number (default 1)' })
+  @ApiQuery({ name: 'limit', required: false, description: 'Items per page (default 20, max 100)' })
   listPartnerSubscriptions(
     @Param('partnerId') partnerId: string,
     @Req() req,
+    @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
+    @Query('limit', new DefaultValuePipe(20), ParseIntPipe) limit: number,
   ) {
     return this.deliveriesService.listPartnerSubscriptions(
       partnerId,
       req.user.id,
+      page,
+      limit,
     );
   }
 

@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   InternalServerErrorException,
   NotFoundException,
@@ -7,6 +8,7 @@ import {
 import { PrismaService } from 'src/prisma/prisma.service';
 import { CreateDeliveryDto } from './dto/create-delivery.dto';
 import { UpdateDeliveryDto } from './dto/update-delivery.dto';
+import { UpdateDeliveryAddressDto } from './dto/update-delivery-address.dto';
 import { UpdateDeliverySequenceDto } from './dto/update-delivery-sequence.dto';
 import {
   UpdateDeliveryOwnerStatusDto,
@@ -26,6 +28,7 @@ import {
   VariationStatus,
 } from '@prisma/client';
 import { TransactionsService } from 'src/transactions/transactions.service';
+import { startOfDay, endOfDay } from 'date-fns';
 
 @Injectable()
 export class DeliveriesService {
@@ -63,6 +66,12 @@ export class DeliveriesService {
     query: {
       status?: DeliveryStatus;
       date?: string;
+      startDate?: string;
+      endDate?: string;
+      fromDate?: string;
+      toDate?: string;
+      date1?: string;
+      date2?: string;
       messId?: string;
       messIds?: string[];
       partnerId?: string;
@@ -114,7 +123,20 @@ export class DeliveriesService {
       where.status = status;
     }
 
-    if (date) {
+    const startStr = query.startDate || query.fromDate || query.date1;
+    const endStr = query.endDate || query.toDate || query.date2;
+
+    if (startStr || endStr) {
+      const fromRaw = startStr ? new Date(startStr) : new Date(endStr!);
+      const toRaw = endStr ? new Date(endStr) : new Date(startStr!);
+      const from = startOfDay(fromRaw);
+      const to = endOfDay(toRaw);
+
+      where.date = {
+        gte: from <= to ? from : to,
+        lte: from <= to ? to : from,
+      };
+    } else if (date) {
       const selectedDate = new Date(date);
       const nextDate = new Date(selectedDate);
       nextDate.setDate(selectedDate.getDate() + 1);
@@ -168,6 +190,12 @@ export class DeliveriesService {
       limit?: number | string;
       status?: DeliveryStatus;
       date?: string;
+      startDate?: string;
+      endDate?: string;
+      fromDate?: string;
+      toDate?: string;
+      date1?: string;
+      date2?: string;
       messId?: string;
       messIds?: string[];
       partnerId?: string;
@@ -260,6 +288,8 @@ export class DeliveriesService {
       filters: {
         status: status || 'ALL',
         date: date || null,
+        startDate: query.startDate || query.fromDate || query.date1 || null,
+        endDate: query.endDate || query.toDate || query.date2 || null,
         variationId: query.variationId || null,
         messId: user.role === Role.SUPERADMIN ? query.messId || null : null,
         partnerId:
@@ -280,6 +310,12 @@ export class DeliveriesService {
     query: {
       status?: DeliveryStatus;
       date?: string;
+      startDate?: string;
+      endDate?: string;
+      fromDate?: string;
+      toDate?: string;
+      date1?: string;
+      date2?: string;
       messId?: string;
       messIds?: string[];
       partnerId?: string;
@@ -326,6 +362,8 @@ export class DeliveriesService {
       filters: {
         status: query.status || 'ALL',
         date: query.date || null,
+        startDate: query.startDate || query.fromDate || query.date1 || null,
+        endDate: query.endDate || query.toDate || query.date2 || null,
         variationId: query.variationId || null,
         search: query.search || null,
       },
@@ -346,6 +384,12 @@ export class DeliveriesService {
       limit?: number | string;
       status?: VariationStatus;
       date?: string;
+      startDate?: string;
+      endDate?: string;
+      fromDate?: string;
+      toDate?: string;
+      date1?: string;
+      date2?: string;
       messId?: string;
       partnerId?: string;
       variationId?: string;
@@ -403,7 +447,20 @@ export class DeliveriesService {
       deliveryWhere.partnerId = query.partnerId;
     }
 
-    if (query.date) {
+    const startStr = query.startDate || query.fromDate || query.date1;
+    const endStr = query.endDate || query.toDate || query.date2;
+
+    if (startStr || endStr) {
+      const fromRaw = startStr ? new Date(startStr) : new Date(endStr!);
+      const toRaw = endStr ? new Date(endStr) : new Date(startStr!);
+      const from = startOfDay(fromRaw);
+      const to = endOfDay(toRaw);
+
+      deliveryWhere.date = {
+        gte: from <= to ? from : to,
+        lte: from <= to ? to : from,
+      };
+    } else if (query.date) {
       const selectedDate = new Date(query.date);
       const nextDate = new Date(selectedDate);
       nextDate.setDate(selectedDate.getDate() + 1);
@@ -448,6 +505,25 @@ export class DeliveriesService {
                 },
               },
               plan: { select: { id: true, planName: true } },
+              UserSubscriptions: {
+                select: {
+                  UserAddress: {
+                    select: {
+                      id: true,
+                      name: true,
+                      street: true,
+                      townOrcity: true,
+                      country: true,
+                      postcode: true,
+                      landmark: true,
+                      latitudeLogitude: true,
+                      locationLink: true,
+                      phone: true,
+                      email: true,
+                    },
+                  },
+                },
+              },
             },
           },
         },
@@ -472,6 +548,7 @@ export class DeliveriesService {
       partner: row.delivery.partner,
       customer: row.delivery.customer,
       plan: row.delivery.plan,
+      address: row.delivery.UserSubscriptions?.UserAddress ?? null,
     }));
 
     return {
@@ -483,6 +560,8 @@ export class DeliveriesService {
       filters: {
         status: query.status || 'ALL',
         date: query.date || null,
+        startDate: query.startDate || query.fromDate || query.date1 || null,
+        endDate: query.endDate || query.toDate || query.date2 || null,
         variationId: query.variationId || null,
         messId: user.role === Role.SUPERADMIN ? query.messId || null : null,
         partnerId:
@@ -493,6 +572,56 @@ export class DeliveriesService {
       },
       data,
     };
+  }
+
+  /**
+   * Updates only the latitude/longitude (and optionally the map location link) of the
+   * UserAddress linked to a delivery's subscription. Scoped to the requesting customer —
+   * only the owner of the delivery may update it, and only that one address row is touched.
+   */
+  async updateDeliveryAddressLocation(
+    deliveryId: string,
+    customerProfileId: string,
+    dto: UpdateDeliveryAddressDto,
+  ) {
+    const delivery = await this.prisma.deliveries.findUnique({
+      where: { id: deliveryId },
+      select: {
+        id: true,
+        customerId: true,
+        UserSubscriptions: { select: { userAddressId: true } },
+      },
+    });
+
+    if (!delivery) {
+      throw new NotFoundException('Delivery not found');
+    }
+
+    if (delivery.customerId !== customerProfileId) {
+      throw new ForbiddenException(
+        'You are not authorized to update the address for this delivery',
+      );
+    }
+
+    const userAddressId = delivery.UserSubscriptions?.userAddressId;
+
+    if (!userAddressId) {
+      throw new BadRequestException(
+        'No address is linked to this delivery',
+      );
+    }
+
+    const updatedAddress = await this.prisma.userAddress.update({
+      where: { id: userAddressId },
+      data: {
+        latitudeLogitude: `${dto.latitude},${dto.longitude}`,
+        ...(dto.locationLink !== undefined && {
+          locationLink: dto.locationLink,
+        }),
+      },
+    });
+
+    return updatedAddress;
   }
 
   /**
@@ -1296,7 +1425,14 @@ export class DeliveriesService {
   /**
    * Mess admin: list the subscriptions currently assigned to a given delivery partner.
    */
-  async listPartnerSubscriptions(partnerId: string, userId: string) {
+  async listPartnerSubscriptions(
+    partnerId: string,
+    userId: string,
+    page: number = 1,
+    limit: number = 20,
+  ) {
+    page = Math.max(1, Number(page) || 1);
+    limit = Math.min(100, Math.max(1, Number(limit) || 20));
     const partner = await this.prisma.deliveryPartnerProfile.findUnique({
       where: { id: partnerId },
     });
@@ -1304,11 +1440,15 @@ export class DeliveriesService {
       throw new NotFoundException('Delivery partner not found');
     }
 
+    const where = {
+      deliveryPartnerProfileId: partnerId,
+      mess: { messAdmins: { some: { userId } } },
+    };
+    const total = await this.prisma.userSubscriptions.count({ where });
     const subscriptions = await this.prisma.userSubscriptions.findMany({
-      where: {
-        deliveryPartnerProfileId: partnerId,
-        mess: { messAdmins: { some: { userId } } },
-      },
+      where,
+      skip: (page - 1) * limit,
+      take: limit,
       include: {
         plan: {
           select: { id: true, planName: true, price: true, minPrice: true },
@@ -1319,13 +1459,14 @@ export class DeliveriesService {
           },
         },
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
     });
 
     return {
       message: 'Assigned subscriptions fetched successfully',
       count: subscriptions.length,
       data: subscriptions,
+      meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
     };
   }
 

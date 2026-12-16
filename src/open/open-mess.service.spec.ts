@@ -42,6 +42,7 @@ describe('OpenMessService', () => {
       makeMess([
         {
           isActive: true,
+          deletedAt: null,
           price: new Prisma.Decimal(3200),
           minPrice: new Prisma.Decimal(2800),
           isDailyPlan: false,
@@ -49,6 +50,7 @@ describe('OpenMessService', () => {
         },
         {
           isActive: true,
+          deletedAt: null,
           price: new Prisma.Decimal(140),
           minPrice: new Prisma.Decimal(120),
           isDailyPlan: true,
@@ -67,6 +69,7 @@ describe('OpenMessService', () => {
       makeMess([
         {
           isActive: true,
+          deletedAt: null,
           price: new Prisma.Decimal(2000),
           minPrice: new Prisma.Decimal(1500),
           isDailyPlan: false,
@@ -74,6 +77,7 @@ describe('OpenMessService', () => {
         },
         {
           isActive: true,
+          deletedAt: null,
           price: new Prisma.Decimal(1800),
           minPrice: null,
           isDailyPlan: true,
@@ -92,6 +96,7 @@ describe('OpenMessService', () => {
       makeMess([
         {
           isActive: true,
+          deletedAt: null,
           price: new Prisma.Decimal(120),
           minPrice: null,
           isDailyPlan: true,
@@ -99,6 +104,7 @@ describe('OpenMessService', () => {
         },
         {
           isActive: true,
+          deletedAt: null,
           price: new Prisma.Decimal(3000),
           minPrice: new Prisma.Decimal(2750),
           isDailyPlan: false,
@@ -112,15 +118,24 @@ describe('OpenMessService', () => {
     expect(res.data[0].startingPlanType).toBe('MONTHLY');
   });
 
-  it('ignores inactive plans and returns null starting fields', async () => {
+  it('ignores inactive or soft-deleted plans and returns null starting fields', async () => {
     const service = makeService([
       makeMess([
         {
           isActive: false,
+          deletedAt: null,
           price: new Prisma.Decimal(100),
           minPrice: null,
           isDailyPlan: true,
           isMonthlyPlan: false,
+        },
+        {
+          isActive: true,
+          deletedAt: new Date(),
+          price: new Prisma.Decimal(1500),
+          minPrice: null,
+          isDailyPlan: false,
+          isMonthlyPlan: true,
         },
       ]),
     ]);
