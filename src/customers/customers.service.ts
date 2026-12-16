@@ -68,15 +68,16 @@ export class CustomerService {
 
   /**
    * POST /customer/register-user — maps the app's body onto CreateUser:
-   * location → latitude_logitude, deliveryType/deliveryDays → schedule.
+   * location → latitude_logitude, deliveryType (or scheduleType)/deliveryDays → schedule.
    */
   async registerCustomer(dto: CreateCustomerDto) {
     const days = [...new Set(dto.deliveryDays ?? [])];
     const allWeek = days.length === Object.keys(DayOfWeek).length;
+    const type = dto.deliveryType ?? dto.scheduleType;
     const custom =
-      dto.deliveryType === 'CUSTOM'
-        ? !allWeek
-        : dto.deliveryType === undefined && days.length > 0 && !allWeek;
+      type !== 'EVERYDAY' &&
+      !allWeek &&
+      (type === 'CUSTOM' || days.length > 0);
 
     return this.CreateUser({
       name: dto.name.trim(),
@@ -92,6 +93,7 @@ export class CustomerService {
       discount: dto.discount ?? 0,
       scheduleType: custom ? ScheduleType.CUSTOM : ScheduleType.EVERYDAY,
       selectedDays: custom ? days : undefined,
+      is_active: dto.is_active,
     });
   }
 
@@ -111,6 +113,7 @@ export class CustomerService {
       // phase 2
       scheduleType,
       selectedDays, // Array of weekdays if CUSTOM (e.g. ["MONDAY", "WEDNESDAY", "FRIDAY"])
+      is_active,
     } = dto;
 
     // Treat an empty/blank string the same as "not provided" — a form field left unselected
@@ -352,6 +355,7 @@ export class CustomerService {
       data: {
         address: address?.trim() || null,
         latitude_logitude: latitude_logitude || null,
+        is_active: is_active ?? true,
         customerProfileId: customerProfile.id,
         start_date: startDate,
         end_date: endDate,
