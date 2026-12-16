@@ -35,7 +35,11 @@ import { ExpensesService } from './expenses.service';
 import { CreateExpenseDto } from './dto/create-expense.dto';
 import { UpdateExpenseDto } from './dto/update-expense.dto';
 import { PayExpenseDto } from './dto/pay-expense.dto';
-import { ExpenseAnalyticsQueryDto } from './dto/expense-analytics-query.dto';
+import {
+  ExpenseAnalyticsQueryDto,
+  ExpenseGraphQueryDto,
+} from './dto/expense-analytics-query.dto';
+import { GraphFrequency } from 'src/common/utility/graph-frequency.util';
 
 const maxSize = 10 * 1024 * 1024; // 10MB per receipt
 
@@ -153,11 +157,12 @@ export class ExpensesController {
   @ApiQuery({ name: 'date2', required: false })
   @ApiQuery({ name: 'categoryId', required: false })
   @ApiQuery({ name: 'status', required: false, enum: ExpenseStatus })
+  @ApiQuery({ name: 'frequency', required: false, enum: GraphFrequency })
   @Get('analytics/graph')
   analyticsGraph(
     @Req() req: any,
     @Query(new ValidationPipe({ transform: true }))
-    query: ExpenseAnalyticsQueryDto,
+    query: ExpenseGraphQueryDto,
   ) {
     return this.expensesService.analyticsGraph(req.user, query);
   }

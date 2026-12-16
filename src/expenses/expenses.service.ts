@@ -11,7 +11,11 @@ import { assertMessAccess } from 'src/common/utility/mess-access.util';
 import { CreateExpenseDto } from './dto/create-expense.dto';
 import { UpdateExpenseDto } from './dto/update-expense.dto';
 import { PayExpenseDto } from './dto/pay-expense.dto';
-import { ExpenseAnalyticsQueryDto } from './dto/expense-analytics-query.dto';
+import {
+  ExpenseAnalyticsQueryDto,
+  ExpenseGraphQueryDto,
+} from './dto/expense-analytics-query.dto';
+import { bucketByFrequency } from 'src/common/utility/graph-frequency.util';
 
 type AuthUser = { id: string; role: Role | string };
 
@@ -377,7 +381,7 @@ export class ExpensesService {
     return { breakdown };
   }
 
-  async analyticsGraph(user: AuthUser, query: ExpenseAnalyticsQueryDto) {
+  async analyticsGraph(user: AuthUser, query: ExpenseGraphQueryDto) {
     await assertMessAccess(this.prisma, user, query.messId);
 
     const from = startOfDay(new Date(query.date1));
@@ -394,23 +398,14 @@ export class ExpensesService {
       orderBy: { expenseDate: 'asc' },
     });
 
-    const buckets: Record<string, number> = {};
-    const cur = new Date(from);
-    while (cur <= to) {
-      const key = cur.toISOString().slice(0, 10);
-      buckets[key] = 0;
-      cur.setDate(cur.getDate() + 1);
-    }
-
-    for (const e of expenses) {
-      const k = new Date(e.expenseDate).toISOString().slice(0, 10);
-      buckets[k] = (buckets[k] || 0) + Number(e.amount || 0);
-    }
-
-    const series = Object.keys(buckets).map((d) => ({
-      date: d,
-      expense: buckets[d],
-    }));
+    const series = bucketByFrequency(
+      expenses,
+      from,
+      to,
+      query.frequency,
+      (e) => e.expenseDate,
+      (e) => Number(e.amount || 0),
+    ).map(({ date, total }) => ({ date, expense: total }));
     return { series };
   }
 }

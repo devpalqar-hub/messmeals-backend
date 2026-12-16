@@ -1,6 +1,10 @@
 import { Controller, Get, Query, UseGuards, Req } from '@nestjs/common';
 import { AnalyticsService } from './analytics.service';
-import { AnalyticsQueryDto } from './dto/analytics-query.dto';
+import {
+  AnalyticsQueryDto,
+  RevenueGraphQueryDto,
+} from './dto/analytics-query.dto';
+import { GraphFrequency } from 'src/common/utility/graph-frequency.util';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
 import { RolesGuard } from 'src/common/decorators/roles.guard';
 import { Roles } from 'src/common/decorators/roles.decorator';
@@ -80,8 +84,10 @@ export class AnalyticsController {
   @ApiQuery({ name: 'messId', required: false })
   @ApiQuery({ name: 'ownerId', required: false })
   @ApiQuery({ name: 'variationId', required: false })
+  @ApiQuery({ name: 'frequency', required: false, enum: GraphFrequency })
   async revenueGraph(
-    @Query(new ValidationPipe({ transform: true })) query: AnalyticsQueryDto,
+    @Query(new ValidationPipe({ transform: true }))
+    query: RevenueGraphQueryDto,
   ) {
     const { restaurantId, ...rest } = query as any;
     const payload = { ...rest, messId: rest.messId || restaurantId };
