@@ -9,7 +9,7 @@ import { normalizePhoneForWhatsApp as normalizeWhatsAppDigits } from './phone-ot
 export const WHATSAPP_SESSION_PREFIX = 'WA-';
 
 const WHATSAPP_API_VERSION = 'v21.0';
-const WHATSAPP_TEMPLATE_LANGUAGE = 'en_US';
+const DEFAULT_TEMPLATE_LANGUAGE = 'en_US';
 const OTP_EXPIRY_MINUTES = 10;
 const OTP_MAX_ATTEMPTS = 5;
 
@@ -37,6 +37,9 @@ export class WhatsAppOtpService {
     const accessToken = process.env.WHATSAPP_ACCESS_TOKEN?.trim();
     const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
     const templateName = process.env.WHATSAPP_TEMPLATE_NAME?.trim();
+    const templateLanguage =
+      process.env.WHATSAPP_TEMPLATE_LANGUAGE?.trim() ||
+      DEFAULT_TEMPLATE_LANGUAGE;
 
     if (!accessToken || !phoneNumberId || !templateName) {
       throw new Error('WhatsApp Cloud API configuration is incomplete');
@@ -70,7 +73,7 @@ export class WhatsAppOtpService {
       type: 'template',
       template: {
         name: templateName,
-        language: { code: WHATSAPP_TEMPLATE_LANGUAGE },
+        language: { code: templateLanguage },
         components: [
           {
             type: 'body',
@@ -118,10 +121,23 @@ export class WhatsAppOtpService {
         .catch(() => undefined);
 
       const statusCode = err?.response?.status;
+      const metaError = err?.response?.data?.error;
       const safeMsg =
-        err?.response?.data?.error?.message ||
-        err?.message ||
-        'Unknown WhatsApp API error';
+        metaError?.message || err?.message || 'Unknown WhatsApp API error';
+      // Log selected fields only: the axios error object holds the access token.
+      this.logger.error(
+        `WhatsApp API error: ${JSON.stringify({
+          status: statusCode,
+          code: metaError?.code,
+          message: safeMsg,
+          details: metaError?.error_data?.details,
+          traceId: metaError?.fbtrace_id,
+          template: templateName,
+          language: templateLanguage,
+          phoneNumberId,
+          to: `******${normalizedPhone.slice(-4)}`,
+        })}`,
+      );
       throw new Error(
         statusCode ? `WhatsApp API (${statusCode}): ${safeMsg}` : safeMsg,
       );
