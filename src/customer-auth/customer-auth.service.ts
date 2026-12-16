@@ -145,7 +145,7 @@ export class CustomerAuthService {
     return this.buildAuthResponse(customer, 'Registered successfully');
   }
 
-  /// Sends an OTP to `phone`, dispatching live OTPs whenever WhatsApp or 2Factor
+  /// Sends an OTP to `phone`, dispatching live OTPs whenever WhatsApp
   /// credentials are configured in `.env`, otherwise returning the dev fallback.
   private async dispatchOtp(
     phone: string,
@@ -153,7 +153,7 @@ export class CustomerAuthService {
   ): Promise<{
     sessionId: string;
     otp?: string;
-    channel?: OtpChannel | 'fallback';
+    channel?: OtpChannel;
     fallbackUsed?: boolean;
   }> {
     if (!this.otpService.isConfigured()) {
@@ -171,14 +171,6 @@ export class CustomerAuthService {
     }
 
     const otpResponse = await this.otpService.sendOtp(phone, { channel });
-    if (otpResponse._fallback) {
-      return {
-        sessionId: otpResponse.Details,
-        otp: otpResponse._fallbackOtp,
-        channel: otpResponse.channel,
-        fallbackUsed: otpResponse.fallbackUsed,
-      };
-    }
     return {
       sessionId: otpResponse.Details,
       channel: otpResponse.channel,

@@ -61,7 +61,7 @@ export class OnboardingOtpService {
     const expiresAt = new Date(Date.now() + OTP_EXPIRY_MINUTES * 60 * 1000);
     let sessionId: string | undefined;
     let fallbackOtp: string | undefined;
-    let sentChannel: OtpChannel | 'fallback' | undefined;
+    let sentChannel: OtpChannel | undefined;
     let fallbackUsed: boolean | undefined;
 
     const isLiveOtp = this.otpService.isConfigured();
@@ -77,9 +77,6 @@ export class OnboardingOtpService {
         sessionId = resp.Details;
         sentChannel = resp.channel;
         fallbackUsed = resp.fallbackUsed;
-        if (resp._fallback) {
-          fallbackOtp = resp._fallbackOtp;
-        }
       }
     } else {
       fallbackOtp = '123456';

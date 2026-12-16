@@ -117,7 +117,7 @@ export class AuthService {
       });
     }
 
-    // 🔹 OTP logic (WhatsApp default with 2Factor SMS fallback when configured)
+    // 🔹 OTP logic (WhatsApp only)
     return this.dispatchOtp(phone, dto.channel);
   }
 
@@ -1232,17 +1232,6 @@ export class AuthService {
     }
 
     const otpResponse = await this.otpservice.sendOtp(phone, { channel });
-    if (otpResponse._fallback) {
-      return {
-        message: 'OTP sent successfully',
-        sessionId: otpResponse.Details, // 'FALLBACK'
-        otp: otpResponse._fallbackOtp, // '759409'
-        channel: otpResponse.channel,
-        fallbackUsed: otpResponse.fallbackUsed,
-        status: 200,
-      };
-    }
-
     return {
       message: 'OTP sent successfully',
       sessionId: otpResponse.Details,
