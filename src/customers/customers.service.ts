@@ -1219,7 +1219,7 @@ export class CustomerService {
     // clamped to 0 so a customer who has paid in advance never shows a negative due amount.
     const ledgerTotals = await this.prisma.customerMessTransaction.groupBy({
       by: ['type'],
-      where: { customerProfileId: customer.id },
+      where: { customerProfileId: customer.id, deletedAt: null },
       _sum: { amount: true },
     });
     const totalDebit = Number(
@@ -2898,7 +2898,7 @@ export class CustomerService {
 
     const ledgerTotals = await this.prisma.customerMessTransaction.groupBy({
       by: ['type'],
-      where: { customerProfileId: customerProfile.id },
+      where: { customerProfileId: customerProfile.id, deletedAt: null },
       _sum: { amount: true },
     });
     const totalDebitAll = Number(

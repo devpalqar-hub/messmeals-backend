@@ -1,4 +1,8 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import {
   LedgerEntryReason,
@@ -24,7 +28,7 @@ export class TransactionsService {
   ): Promise<number> {
     const totals = await tx.customerMessTransaction.groupBy({
       by: ['type'],
-      where: { customerProfileId, messId },
+      where: { customerProfileId, messId, deletedAt: null },
       _sum: { amount: true },
     });
     const debit = Number(
@@ -214,6 +218,68 @@ export class TransactionsService {
   }
 
   /**
+   * Soft-deletes a recorded payment (a CREDIT / PAYMENT_RECEIVED ledger entry), e.g. one
+   * entered by mistake. Balances are always derived from non-deleted rows, so the
+   * customer's outstanding/advance amount updates automatically; the `balanceAfter`
+   * snapshot on every later entry for the same (customer, mess) pair is shifted to match.
+   */
+  async deletePayment(
+    id: string,
+    user: { id: string; role: Role; messIds?: string[] },
+  ) {
+    const entry = await this.prisma.customerMessTransaction.findFirst({
+      where: {
+        id,
+        deletedAt: null,
+        ...(user.role === Role.MESSADMIN
+          ? { messId: { in: user.messIds ?? [] } }
+          : {}),
+      },
+    });
+    if (!entry) throw new NotFoundException('Transaction not found');
+
+    if (
+      entry.type !== LedgerEntryType.CREDIT ||
+      entry.reason !== LedgerEntryReason.PAYMENT_RECEIVED
+    ) {
+      throw new BadRequestException(
+        'Only payment (CREDIT) transactions can be deleted',
+      );
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.customerMessTransaction.update({
+        where: { id },
+        data: { deletedAt: new Date() },
+      });
+
+      // Removing a credit raises the outstanding balance by its amount, so every entry
+      // recorded after it carries a balanceAfter that is now too low by that amount.
+      await tx.customerMessTransaction.updateMany({
+        where: {
+          customerProfileId: entry.customerProfileId,
+          messId: entry.messId,
+          deletedAt: null,
+          createdAt: { gt: entry.createdAt },
+        },
+        data: { balanceAfter: { increment: entry.amount } },
+      });
+    });
+
+    const balance = await this.getBalance(
+      { customerProfileId: entry.customerProfileId, messId: entry.messId },
+      { id: user.id, role: Role.SUPERADMIN },
+    );
+
+    return {
+      message: 'Payment deleted successfully',
+      transactionId: id,
+      deletedAmount: Number(entry.amount),
+      balance,
+    };
+  }
+
+  /**
    * Balance summary for one (customer, mess) pair — or, when customerProfileId is
    * omitted, aggregated across every customer of that mess (used by mess analytics).
    */
@@ -226,7 +292,7 @@ export class TransactionsService {
       messIds?: string[];
     },
   ) {
-    const where: any = {};
+    const where: any = { deletedAt: null };
 
     if (user.role === Role.USER) {
       where.customerProfileId = user.customerProfileId ?? 'unauthorized';
@@ -305,7 +371,7 @@ export class TransactionsService {
 
     const totals = await this.prisma.customerMessTransaction.groupBy({
       by: ['type'],
-      where: { messId: { in: messIds }, ...createdAtFilter },
+      where: { messId: { in: messIds }, deletedAt: null, ...createdAtFilter },
       _sum: { amount: true },
     });
     const totalDebit = Number(
@@ -347,7 +413,7 @@ export class TransactionsService {
     const limit = Number(query.limit) || 20;
     const skip = (page - 1) * limit;
 
-    const where: any = {};
+    const where: any = { deletedAt: null };
 
     if (user.role === Role.USER) {
       where.customerProfileId = user.customerProfileId ?? 'unauthorized';
