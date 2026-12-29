@@ -1,3 +1,4 @@
+import { dayRange } from 'src/common/utility/delivery-date.util';
 import { Injectable, Logger } from '@nestjs/common';
 import {
   DeliveryStatus,
@@ -7,7 +8,7 @@ import {
 } from '@prisma/client';
 import { createHash } from 'crypto';
 import { PrismaService } from 'src/prisma/prisma.service';
-import { formatDay, LatLng, nextDay, parseLatLng, toLatLng } from './geo.util';
+import { formatDay, LatLng, parseLatLng, toLatLng } from './geo.util';
 import { RouteOptimizerService } from './route-optimizer.service';
 
 export const UNASSIGNED_PARTNER_KEY = 'UNASSIGNED';
@@ -281,7 +282,7 @@ export class DeliveryRouteService {
         delivery: {
           messId: scope.messId,
           partnerId: scope.partnerId,
-          date: { gte: scope.date, lt: nextDay(scope.date) },
+          date: dayRange(scope.date),
           isActive: true,
           deletedAt: null,
         },
@@ -359,7 +360,7 @@ export class DeliveryRouteService {
         ...(filter.variationId && { variationId: filter.variationId }),
         delivery: {
           messId: filter.messId,
-          date: { gte: filter.date, lt: nextDay(filter.date) },
+          date: dayRange(filter.date),
           isActive: true,
           deletedAt: null,
           ...(filter.unassignedOnly

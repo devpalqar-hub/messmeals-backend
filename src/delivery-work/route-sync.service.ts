@@ -1,3 +1,4 @@
+import { dayStart, toDeliveryDate } from 'src/common/utility/delivery-date.util';
 import {
   Injectable,
   Logger,
@@ -79,7 +80,7 @@ export class RouteSyncService
 
     const changed = await this.prisma.deliveries.findMany({
       where: {
-        date: { gte: from, lt: to },
+        date: { gte: dayStart(from), lt: dayStart(to) },
         OR: [{ createdAt: { gte: since } }, { updatedAt: { gte: since } }],
       },
       select: {
@@ -103,7 +104,7 @@ export class RouteSyncService
       );
 
     for (const d of changed) {
-      const day = parseDay(d.date.toISOString());
+      const day = toDeliveryDate(d.date);
       for (const dv of d.deliveryVariations) {
         add({
           messId: d.messId,

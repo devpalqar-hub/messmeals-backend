@@ -1,3 +1,4 @@
+import { dayEnd, dayRange, dayStart, toDeliveryDate } from 'src/common/utility/delivery-date.util';
 import {
   BadRequestException,
   ForbiddenException,
@@ -28,7 +29,6 @@ import {
   VariationStatus,
 } from '@prisma/client';
 import { TransactionsService } from 'src/transactions/transactions.service';
-import { startOfDay, endOfDay } from 'date-fns';
 
 type RequestUser = { id: string; role: Role };
 
@@ -42,7 +42,7 @@ export class DeliveriesService {
   async create(dto: CreateDeliveryDto) {
     const delivery = await this.prisma.deliveries.create({
       data: {
-        date: new Date(dto.date),
+        date: toDeliveryDate(dto.date),
         status: dto.status,
         action: dto.action,
         customerId: dto.customerId,
@@ -90,7 +90,7 @@ export class DeliveriesService {
       messIds?: string[];
     },
   ) {
-    const { status, date } = query;
+    const { status } = query;
 
     // Hide soft-deleted rows and individually cancelled days (isActive = false).
     const where: any = { deletedAt: null, isActive: true };
@@ -130,24 +130,12 @@ export class DeliveriesService {
     const endStr = query.endDate || query.toDate || query.date2;
 
     if (startStr || endStr) {
-      const fromRaw = startStr ? new Date(startStr) : new Date(endStr!);
-      const toRaw = endStr ? new Date(endStr) : new Date(startStr!);
-      const from = startOfDay(fromRaw);
-      const to = endOfDay(toRaw);
-
-      where.date = {
-        gte: from <= to ? from : to,
-        lte: from <= to ? to : from,
-      };
-    } else if (date) {
-      const selectedDate = new Date(date);
-      const nextDate = new Date(selectedDate);
-      nextDate.setDate(selectedDate.getDate() + 1);
-
-      where.date = {
-        gte: selectedDate,
-        lt: nextDate,
-      };
+      where.date = dayRange(
+        startStr || endStr,
+        endStr || startStr,
+      );
+    } else if (query.date) {
+      where.date = dayRange(query.date);
     }
 
     // Filter by delivery partner (allowed for SUPERADMIN and MESSADMIN)
@@ -456,20 +444,12 @@ export class DeliveriesService {
     const endStr = query.endDate || query.toDate || query.date2;
 
     if (startStr || endStr) {
-      const fromRaw = startStr ? new Date(startStr) : new Date(endStr!);
-      const toRaw = endStr ? new Date(endStr) : new Date(startStr!);
-      const from = startOfDay(fromRaw);
-      const to = endOfDay(toRaw);
-
-      deliveryWhere.date = {
-        gte: from <= to ? from : to,
-        lte: from <= to ? to : from,
-      };
+      deliveryWhere.date = dayRange(
+        startStr || endStr,
+        endStr || startStr,
+      );
     } else if (query.date) {
-      const selectedDate = new Date(query.date);
-      const nextDate = new Date(selectedDate);
-      nextDate.setDate(selectedDate.getDate() + 1);
-      deliveryWhere.date = { gte: selectedDate, lt: nextDate };
+      deliveryWhere.date = dayRange(query.date);
     }
 
     if (query.subscriptionId) {
@@ -657,12 +637,7 @@ export class DeliveriesService {
       }
     }
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const deliveryDate = new Date(delivery.date);
-    deliveryDate.setHours(0, 0, 0, 0);
-
-    if (deliveryDate < today) {
+    if (delivery.date < dayStart()) {
       throw new BadRequestException('Cannot cancel a delivery for a past date');
     }
 
@@ -780,7 +755,7 @@ export class DeliveriesService {
       where: { id },
       data: {
         ...dto,
-        date: dto.date ? new Date(dto.date) : existing.date,
+        date: dto.date ? toDeliveryDate(dto.date) : existing.date,
       },
       include: {
         customer: true,
@@ -1033,16 +1008,14 @@ export class DeliveriesService {
   }
 
   async createDeliveriesForDate(inputDate: Date) {
-    // Normalize date to midnight (avoid time mismatches)
-    const dateOnly = new Date(inputDate);
-    dateOnly.setHours(0, 0, 0, 0);
+    const dateOnly = toDeliveryDate(inputDate);
 
     // 1️⃣ Get all active subscriptions where the date falls within start_date and end_date
     const activeSubscriptions = await this.prisma.userSubscriptions.findMany({
       where: {
         is_active: true,
-        start_date: { lte: dateOnly },
-        end_date: { gte: dateOnly },
+        start_date: { lt: dayEnd(dateOnly) },
+        end_date: { gte: dayStart(dateOnly) },
       },
       include: {
         CustomerProfile: true,
@@ -1073,7 +1046,7 @@ export class DeliveriesService {
     for (const sub of activeSubscriptions) {
       const existingDelivery = await this.prisma.deliveries.findFirst({
         where: {
-          date: dateOnly,
+          date: dayRange(dateOnly),
           customerId: sub.customerProfileId!,
           planId: sub.planId!,
         },
@@ -1325,7 +1298,7 @@ export class DeliveriesService {
           },
           { OR: [{ status: DeliveryStatus.PENDING }, { status: null }] },
         ],
-        date: { gte: startOfDay(new Date()) },
+        date: { gte: dayStart() },
         deletedAt: null,
         isActive: true,
       },
@@ -1370,15 +1343,17 @@ export class DeliveriesService {
       ? subscription.selectedDays.map((d) => String(d).toUpperCase())
       : [];
 
-    const today = startOfDay(new Date());
+    const today = dayStart();
     const currentDate = new Date(subscription.start_date);
     const dates: Date[] = [];
     while (currentDate <= subscription.end_date) {
       const runsToday =
         subscription.scheduleType === ScheduleType.EVERYDAY ||
-        selectedDays.includes(weekdayMap[currentDate.getDay()]);
+        selectedDays.includes(
+          weekdayMap[toDeliveryDate(currentDate).getUTCDay()],
+        );
       if (currentDate >= today && runsToday) {
-        dates.push(new Date(currentDate));
+        dates.push(toDeliveryDate(currentDate));
       }
       currentDate.setDate(currentDate.getDate() + 1);
     }
@@ -1484,14 +1459,14 @@ export class DeliveriesService {
 
     // A subscription-wide reassignment must not rewrite past days.
     const from = fromDate
-      ? new Date(fromDate)
+      ? dayStart(fromDate)
       : deliveryIds?.length
         ? undefined
-        : startOfDay(new Date());
+        : dayStart();
     if (from || toDate) {
       where.date = {
         ...(from && { gte: from }),
-        ...(toDate && { lte: endOfDay(new Date(toDate)) }),
+        ...(toDate && { lt: dayEnd(toDate) }),
       };
     }
 
@@ -1544,7 +1519,7 @@ export class DeliveriesService {
       deliveryPartnerProfileId: partnerId,
       deletedAt: null,
       is_active: true,
-      OR: [{ end_date: null }, { end_date: { gte: startOfDay(new Date()) } }],
+      OR: [{ end_date: null }, { end_date: { gte: dayStart() } }],
       ...this.managedBy(user),
     };
     const total = await this.prisma.userSubscriptions.count({ where });
@@ -1679,11 +1654,8 @@ export class DeliveriesService {
     }
 
     // ── Normalise date range ───────────────────────────────────────────────
-    const from = new Date(fromDate);
-    from.setHours(0, 0, 0, 0);
-
-    const to = new Date(toDate);
-    to.setHours(23, 59, 59, 999);
+    const from = dayStart(fromDate);
+    const to = new Date(dayEnd(toDate).getTime() - 1);
 
     if (isNaN(from.getTime()) || isNaN(to.getTime())) {
       throw new BadRequestException(

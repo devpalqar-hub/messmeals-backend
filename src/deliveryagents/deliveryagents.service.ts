@@ -1,3 +1,4 @@
+import { dayEnd, dayRange, dayStart } from 'src/common/utility/delivery-date.util';
 import {
   Injectable,
   NotFoundException,
@@ -394,20 +395,8 @@ export class DeliveryAgentService {
     }
 
     // 4️⃣ Date filters (optional)
-    if (filters?.date1 && filters?.date2) {
-      where.date = {
-        gte: new Date(filters.date1),
-        lte: new Date(new Date(filters.date2).setHours(23, 59, 59, 999)),
-      };
-    } else if (filters?.date1) {
-      const start = new Date(filters.date1);
-      const end = new Date(filters.date1);
-      end.setHours(23, 59, 59, 999);
-
-      where.date = {
-        gte: start,
-        lte: end,
-      };
+    if (filters?.date1) {
+      where.date = dayRange(filters.date1, filters.date2 ?? filters.date1);
     }
 
     // 5️⃣ Variation filter (optional)
@@ -534,13 +523,7 @@ export class DeliveryAgentService {
     }
 
     if (date) {
-      const startOfDay = new Date(date + 'T00:00:00.000Z');
-      const endOfDay = new Date(date + 'T23:59:59.999Z');
-
-      where.date = {
-        gte: startOfDay,
-        lte: endOfDay,
-      };
+      where.date = dayRange(date);
     }
 
     // 3️⃣ Fetch deliveries (pagination added)
@@ -622,7 +605,6 @@ export class DeliveryAgentService {
   }
 
   async activeOrders(userId: string, page: number = 1, limit: number = 10) {
-    const today = new Date();
     page = Math.max(1, Number(page) || 1);
     limit = Math.min(100, Math.max(1, Number(limit) || 10));
 
@@ -644,12 +626,8 @@ export class DeliveryAgentService {
       is_active: true,
       deletedAt: null,
       cancelled_on: null,
-      start_date: { lte: today },
-      // end_date is stored as a date, so compare with the start of today.
-      OR: [
-        { end_date: null },
-        { end_date: { gte: new Date(new Date().setHours(0, 0, 0, 0)) } },
-      ],
+      start_date: { lt: dayEnd() },
+      OR: [{ end_date: null }, { end_date: { gte: dayStart() } }],
     };
     const total = await this.prisma.userSubscriptions.count({
       where: activeWhere,
