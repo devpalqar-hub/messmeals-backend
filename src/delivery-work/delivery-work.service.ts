@@ -1,3 +1,4 @@
+import { dayRange } from 'src/common/utility/delivery-date.util';
 import {
   BadRequestException,
   ConflictException,
@@ -23,7 +24,7 @@ import {
   RoutePlanWithStops,
   RouteScope,
 } from './delivery-route.service';
-import { formatDay, LatLng, nextDay, parseDay, toLatLng } from './geo.util';
+import { formatDay, LatLng, parseDay, toLatLng } from './geo.util';
 import { AdminRoutesQueryDto } from './dto/work-query.dto';
 import {
   OptimizeRoutesDto,
@@ -178,7 +179,7 @@ export class DeliveryWorkService {
           deletedAt: null,
           delivery: {
             partnerId: partner.id,
-            date: { gte: day, lt: nextDay(day) },
+            date: dayRange(day),
             isActive: true,
             deletedAt: null,
           },
@@ -873,7 +874,7 @@ export class DeliveryWorkService {
 
     const where: Prisma.DeliveriesWhereInput = {
       messId,
-      date: { gte: day, lt: nextDay(day) },
+      date: dayRange(day),
       isActive: true,
       deletedAt: null,
       ...PENDING_DELIVERY,

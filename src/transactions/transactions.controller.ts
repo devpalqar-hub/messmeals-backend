@@ -2,7 +2,10 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
+  Param,
+  ParseUUIDPipe,
   Post,
   Query,
   Req,
@@ -11,6 +14,7 @@ import {
 import {
   ApiBearerAuth,
   ApiOperation,
+  ApiParam,
   ApiQuery,
   ApiTags,
 } from '@nestjs/swagger';
@@ -53,6 +57,21 @@ export class TransactionsController {
       amount: dto.amount,
       note: dto.note,
     });
+  }
+
+  @Roles(Role.MESSADMIN, Role.SUPERADMIN)
+  @ApiOperation({
+    summary: 'Delete a recorded payment',
+    description:
+      'Soft-deletes a payment (CREDIT / PAYMENT_RECEIVED) ledger entry. The ' +
+      "customer's outstanding/advance balance is recalculated automatically and the " +
+      'updated balance is returned. Only payment entries can be deleted — charges ' +
+      '(DEBIT) cannot. MESSADMIN can only delete payments of their own mess(es).',
+  })
+  @ApiParam({ name: 'id', description: 'Ledger transaction UUID' })
+  @Delete('payment/:id')
+  deletePayment(@Param('id', ParseUUIDPipe) id: string, @Req() req: any) {
+    return this.transactionsService.deletePayment(id, req.user);
   }
 
   @Roles(Role.USER, Role.MESSADMIN, Role.SUPERADMIN)

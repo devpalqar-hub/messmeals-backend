@@ -1,6 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { ExpenseStatus } from '@prisma/client';
 import { IsDateString, IsEnum, IsOptional, IsUUID } from 'class-validator';
+import {
+  GraphFrequency,
+  IsGraphFrequency,
+} from 'src/common/utility/graph-frequency.util';
 
 export class ExpenseAnalyticsQueryDto {
   @ApiProperty({
@@ -31,4 +35,9 @@ export class ExpenseAnalyticsQueryDto {
   @IsOptional()
   @IsEnum(ExpenseStatus)
   status?: ExpenseStatus;
+}
+
+export class ExpenseGraphQueryDto extends ExpenseAnalyticsQueryDto {
+  @IsGraphFrequency()
+  frequency?: GraphFrequency;
 }

@@ -1,3 +1,4 @@
+import { dayEnd, dayRange, dayStart, toDeliveryDate } from 'src/common/utility/delivery-date.util';
 import {
   BadRequestException,
   ForbiddenException,
@@ -28,7 +29,8 @@ import {
   VariationStatus,
 } from '@prisma/client';
 import { TransactionsService } from 'src/transactions/transactions.service';
-import { startOfDay, endOfDay } from 'date-fns';
+
+type RequestUser = { id: string; role: Role };
 
 @Injectable()
 export class DeliveriesService {
@@ -40,7 +42,7 @@ export class DeliveriesService {
   async create(dto: CreateDeliveryDto) {
     const delivery = await this.prisma.deliveries.create({
       data: {
-        date: new Date(dto.date),
+        date: toDeliveryDate(dto.date),
         status: dto.status,
         action: dto.action,
         customerId: dto.customerId,
@@ -88,20 +90,21 @@ export class DeliveriesService {
       messIds?: string[];
     },
   ) {
-    const { status, date } = query;
+    const { status } = query;
 
-    const where: any = {};
+    // Hide soft-deleted rows and individually cancelled days (isActive = false).
+    const where: any = { deletedAt: null, isActive: true };
 
     /* ================= ROLE-BASED VISIBILITY ================= */
 
     if (user.role === Role.USER) {
       // User → only their deliveries
-      where.customerProfileId = user.customerProfileId;
+      where.customerId = user.customerProfileId ?? 'unauthorized';
     }
 
     if (user.role === Role.DELIVERYAGENT) {
       // Delivery agent → only assigned deliveries
-      where.partnerId = user.deliveryPartnerProfileId;
+      where.partnerId = user.deliveryPartnerProfileId ?? 'unauthorized';
     }
 
     if (user.role === Role.MESSADMIN) {
@@ -127,24 +130,12 @@ export class DeliveriesService {
     const endStr = query.endDate || query.toDate || query.date2;
 
     if (startStr || endStr) {
-      const fromRaw = startStr ? new Date(startStr) : new Date(endStr!);
-      const toRaw = endStr ? new Date(endStr) : new Date(startStr!);
-      const from = startOfDay(fromRaw);
-      const to = endOfDay(toRaw);
-
-      where.date = {
-        gte: from <= to ? from : to,
-        lte: from <= to ? to : from,
-      };
-    } else if (date) {
-      const selectedDate = new Date(date);
-      const nextDate = new Date(selectedDate);
-      nextDate.setDate(selectedDate.getDate() + 1);
-
-      where.date = {
-        gte: selectedDate,
-        lt: nextDate,
-      };
+      where.date = dayRange(
+        startStr || endStr,
+        endStr || startStr,
+      );
+    } else if (query.date) {
+      where.date = dayRange(query.date);
     }
 
     // Filter by delivery partner (allowed for SUPERADMIN and MESSADMIN)
@@ -293,7 +284,9 @@ export class DeliveriesService {
         variationId: query.variationId || null,
         messId: user.role === Role.SUPERADMIN ? query.messId || null : null,
         partnerId:
-          user.role === Role.SUPERADMIN ? query.partnerId || null : null,
+          user.role === Role.SUPERADMIN || user.role === Role.MESSADMIN
+            ? query.partnerId || null
+            : null,
         search: query.search || null,
         subscriptionId: query.subscriptionId || null,
       },
@@ -407,7 +400,7 @@ export class DeliveriesService {
     const limit = Number(query.limit) || 20;
     const skip = (page - 1) * limit;
 
-    const where: any = {};
+    const where: any = { deletedAt: null };
 
     // Variation (meal) level filters — scope which DeliveryVariation rows are returned.
     if (query.status) {
@@ -418,7 +411,7 @@ export class DeliveriesService {
     }
 
     // Delivery (day) level filters, joined via the parent delivery.
-    const deliveryWhere: any = {};
+    const deliveryWhere: any = { deletedAt: null, isActive: true };
 
     if (user.role === Role.DELIVERYAGENT) {
       deliveryWhere.partnerId = user.deliveryPartnerProfileId ?? 'unauthorized';
@@ -451,20 +444,12 @@ export class DeliveriesService {
     const endStr = query.endDate || query.toDate || query.date2;
 
     if (startStr || endStr) {
-      const fromRaw = startStr ? new Date(startStr) : new Date(endStr!);
-      const toRaw = endStr ? new Date(endStr) : new Date(startStr!);
-      const from = startOfDay(fromRaw);
-      const to = endOfDay(toRaw);
-
-      deliveryWhere.date = {
-        gte: from <= to ? from : to,
-        lte: from <= to ? to : from,
-      };
+      deliveryWhere.date = dayRange(
+        startStr || endStr,
+        endStr || startStr,
+      );
     } else if (query.date) {
-      const selectedDate = new Date(query.date);
-      const nextDate = new Date(selectedDate);
-      nextDate.setDate(selectedDate.getDate() + 1);
-      deliveryWhere.date = { gte: selectedDate, lt: nextDate };
+      deliveryWhere.date = dayRange(query.date);
     }
 
     if (query.subscriptionId) {
@@ -652,12 +637,7 @@ export class DeliveriesService {
       }
     }
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const deliveryDate = new Date(delivery.date);
-    deliveryDate.setHours(0, 0, 0, 0);
-
-    if (deliveryDate < today) {
+    if (delivery.date < dayStart()) {
       throw new BadRequestException('Cannot cancel a delivery for a past date');
     }
 
@@ -775,7 +755,7 @@ export class DeliveriesService {
       where: { id },
       data: {
         ...dto,
-        date: dto.date ? new Date(dto.date) : existing.date,
+        date: dto.date ? toDeliveryDate(dto.date) : existing.date,
       },
       include: {
         customer: true,
@@ -995,32 +975,30 @@ export class DeliveriesService {
     });
   }
 
-  async updatePartner(id: string, updatestatusdto: AssignDeliveryPartnerDto) {
+  async updatePartner(
+    id: string,
+    updatestatusdto: AssignDeliveryPartnerDto,
+    user: RequestUser,
+  ) {
     const { partnerId } = updatestatusdto; // must be DeliveryPartnerProfile.id
 
-    // 1️⃣ Validate delivery
-    const delivery = await this.prisma.deliveries.findUnique({ where: { id } });
+    const delivery = await this.prisma.deliveries.findFirst({
+      where: { id, deletedAt: null, ...this.managedBy(user) },
+    });
     if (!delivery) {
       throw new NotFoundException('Delivery not found');
     }
-
-    // 2️⃣ Validate partner (check in DeliveryPartnerProfile)
-    const partner = await this.prisma.deliveryPartnerProfile.findUnique({
-      where: { id: partnerId },
-    });
-    if (!partner) {
-      throw new NotFoundException(
-        'Invalid partner ID — not found in DeliveryPartnerProfile',
+    if (delivery.status && delivery.status !== DeliveryStatus.PENDING) {
+      throw new BadRequestException(
+        `Cannot change the partner of a ${delivery.status.toLowerCase()} delivery`,
       );
     }
 
-    // 3️⃣ Update
-    return this.prisma.deliveries.update({
+    await this.requirePartnerForMess(partnerId, delivery.messId);
+    await this.moveDeliveries([id], partnerId);
+
+    return this.prisma.deliveries.findUnique({
       where: { id },
-      data: {
-        partnerId,
-        status: DeliveryStatus.PENDING,
-      },
       include: {
         partner: {
           include: { user: true }, // optional: to fetch partner name/email
@@ -1030,16 +1008,14 @@ export class DeliveriesService {
   }
 
   async createDeliveriesForDate(inputDate: Date) {
-    // Normalize date to midnight (avoid time mismatches)
-    const dateOnly = new Date(inputDate);
-    dateOnly.setHours(0, 0, 0, 0);
+    const dateOnly = toDeliveryDate(inputDate);
 
     // 1️⃣ Get all active subscriptions where the date falls within start_date and end_date
     const activeSubscriptions = await this.prisma.userSubscriptions.findMany({
       where: {
         is_active: true,
-        start_date: { lte: dateOnly },
-        end_date: { gte: dateOnly },
+        start_date: { lt: dayEnd(dateOnly) },
+        end_date: { gte: dayStart(dateOnly) },
       },
       include: {
         CustomerProfile: true,
@@ -1062,6 +1038,7 @@ export class DeliveriesService {
       customerId: string;
       planId: string;
       messId: string;
+      subscriptionId: string;
       partnerId?: string | null;
     }[] = [];
 
@@ -1069,7 +1046,7 @@ export class DeliveriesService {
     for (const sub of activeSubscriptions) {
       const existingDelivery = await this.prisma.deliveries.findFirst({
         where: {
-          date: dateOnly,
+          date: dayRange(dateOnly),
           customerId: sub.customerProfileId!,
           planId: sub.planId!,
         },
@@ -1081,6 +1058,7 @@ export class DeliveriesService {
           status: DeliveryStatus.PENDING,
           customerId: sub.customerProfileId!,
           planId: sub.planId!,
+          subscriptionId: sub.id,
           partnerId: sub.deliveryPartnerProfileId || null,
           messId: sub.messId,
         });
@@ -1241,141 +1219,234 @@ export class DeliveriesService {
     }
   }
 
-  // Phase 2 updation.
-  //This is for Mess Admin to Assign Delivery partner to plan user have purchased.
-  async AssignPartner(dto: AssignDeliveryPartnerPhs2Dto, userId: string) {
-    // The user accessing this api would be mess owner.
-    // check messid of subscription belongs to the mess admin accessing this function
-    // create delivery instances after assigning the delivery partner.
-    const { subscptnId, partnerId } = dto;
+  /** Restricts a query to the messes this user administers (SUPERADMIN: all). */
+  private managedBy(user: RequestUser) {
+    return user.role === Role.SUPERADMIN
+      ? {}
+      : { mess: { messAdmins: { some: { userId: user.id } } } };
+  }
+
+  private async requirePartnerForMess(partnerId: string, messId: string) {
     const partner = await this.prisma.deliveryPartnerProfile.findUnique({
       where: { id: partnerId },
     });
     if (!partner) {
-      throw new NotFoundException('Parnter not found');
+      throw new NotFoundException('Delivery partner not found');
     }
+    if (partner.messId !== messId) {
+      throw new BadRequestException(
+        "Delivery partner does not belong to the subscription's mess",
+      );
+    }
+    return partner;
+  }
+
+  /**
+   * Hands deliveries to a partner. The previous partner's manual ordering is
+   * meaningless on the new route, so it is cleared for rows that change hands.
+   */
+  private async moveDeliveries(deliveryIds: string[], partnerId: string) {
+    if (deliveryIds.length === 0) return 0;
+
+    const changing = await this.prisma.deliveries.findMany({
+      where: {
+        id: { in: deliveryIds },
+        OR: [{ partnerId: null }, { partnerId: { not: partnerId } }],
+      },
+      select: { id: true },
+    });
+    const ids = changing.map((d) => d.id);
+    if (ids.length === 0) return 0;
+
+    const [, result] = await this.prisma.$transaction([
+      this.prisma.deliveryAssignment.deleteMany({
+        where: { deliveryId: { in: ids } },
+      }),
+      this.prisma.deliveries.updateMany({
+        where: { id: { in: ids } },
+        data: { partnerId, sequence: 0 },
+      }),
+    ]);
+    return result.count;
+  }
+
+  /** Ids of a subscription's still-pending deliveries from today onwards. */
+  private async upcomingPendingDeliveryIds(subscription: {
+    id: string;
+    customerProfileId: string | null;
+    planId: string;
+    messId: string;
+  }) {
+    const rows = await this.prisma.deliveries.findMany({
+      where: {
+        AND: [
+          {
+            OR: [
+              { subscriptionId: subscription.id },
+              // Rows generated by create-by-date before it stored subscriptionId.
+              ...(subscription.customerProfileId
+                ? [
+                    {
+                      subscriptionId: null,
+                      customerId: subscription.customerProfileId,
+                      planId: subscription.planId,
+                      messId: subscription.messId,
+                    },
+                  ]
+                : []),
+            ],
+          },
+          { OR: [{ status: DeliveryStatus.PENDING }, { status: null }] },
+        ],
+        date: { gte: dayStart() },
+        deletedAt: null,
+        isActive: true,
+      },
+      select: { id: true },
+    });
+    return rows.map((d) => d.id);
+  }
+
+  /**
+   * Creates the delivery rows from today to end_date for a subscription that has
+   * none at all. Never used to fill gaps: pause and cancellation move or remove
+   * rows on purpose.
+   */
+  private async generateUpcomingDeliveries(
+    subscription: {
+      id: string;
+      customerProfileId: string | null;
+      planId: string;
+      messId: string;
+      start_date: Date;
+      end_date: Date | null;
+      scheduleType: ScheduleType;
+      selectedDays: unknown;
+    },
+    partnerId: string,
+  ) {
+    if (!subscription.customerProfileId) return 0;
+    if (!subscription.end_date) {
+      throw new BadRequestException('Subscription end_date is missing');
+    }
+
+    const weekdayMap = [
+      'SUNDAY',
+      'MONDAY',
+      'TUESDAY',
+      'WEDNESDAY',
+      'THURSDAY',
+      'FRIDAY',
+      'SATURDAY',
+    ];
+    const selectedDays = Array.isArray(subscription.selectedDays)
+      ? subscription.selectedDays.map((d) => String(d).toUpperCase())
+      : [];
+
+    const today = dayStart();
+    const currentDate = new Date(subscription.start_date);
+    const dates: Date[] = [];
+    while (currentDate <= subscription.end_date) {
+      const runsToday =
+        subscription.scheduleType === ScheduleType.EVERYDAY ||
+        selectedDays.includes(
+          weekdayMap[toDeliveryDate(currentDate).getUTCDay()],
+        );
+      if (currentDate >= today && runsToday) {
+        dates.push(toDeliveryDate(currentDate));
+      }
+      currentDate.setDate(currentDate.getDate() + 1);
+    }
+    if (dates.length === 0) return 0;
+
+    await this.prisma.deliveries.createMany({
+      data: dates.map((date) => ({
+        date,
+        customerId: subscription.customerProfileId!,
+        planId: subscription.planId,
+        subscriptionId: subscription.id,
+        status: DeliveryStatus.PENDING,
+        partnerId,
+        messId: subscription.messId,
+      })),
+    });
+
+    const created = await this.prisma.deliveries.findMany({
+      where: { subscriptionId: subscription.id },
+      select: { id: true },
+    });
+    await this.createDeliveryVariationsByIds(
+      subscription.planId,
+      created.map((d) => d.id),
+    );
+    return dates.length;
+  }
+
+  // Phase 2 updation.
+  //This is for Mess Admin to Assign Delivery partner to plan user have purchased.
+  async AssignPartner(dto: AssignDeliveryPartnerPhs2Dto, user: RequestUser) {
+    const { subscptnId, partnerId } = dto;
+
     const subscptn = await this.prisma.userSubscriptions.findFirst({
-      where: { id: subscptnId, mess: { messAdmins: { some: { id: userId } } } },
+      where: { id: subscptnId, deletedAt: null, ...this.managedBy(user) },
       include: {
         mess: true,
         plan: true,
       },
     });
     if (!subscptn) {
-      throw new NotFoundException('subscription not found');
+      throw new NotFoundException('Subscription not found');
     }
+    if (!subscptn.is_active) {
+      throw new BadRequestException('Subscription is not active');
+    }
+    await this.requirePartnerForMess(partnerId, subscptn.messId);
 
     await this.prisma.userSubscriptions.update({
       where: { id: subscptn.id },
       data: { deliveryPartnerProfileId: partnerId },
     });
 
-    // 6️⃣ Create Deliveries based on scheduleType
-    const deliveriesToCreate: any[] = [];
-    const currentDate = new Date(subscptn.start_date);
+    // Bookings normally create their deliveries up front, so assigning a partner
+    // moves those rows. Rows are only generated when the subscription has none.
+    const existingCount = await this.prisma.deliveries.count({
+      where: { subscriptionId: subscptn.id },
+    });
+    const ids = await this.upcomingPendingDeliveryIds(subscptn);
+    const reassigned = await this.moveDeliveries(ids, partnerId);
+    const created =
+      existingCount === 0 && ids.length === 0
+        ? await this.generateUpcomingDeliveries(subscptn, partnerId)
+        : 0;
 
-    if (subscptn.scheduleType === ScheduleType.EVERYDAY) {
-      // ➤ Create deliveries for each day in range
-      if (!subscptn.end_date) {
-        throw new BadRequestException('Subscription end_date is missing');
-      }
-      while (currentDate <= subscptn.end_date) {
-        deliveriesToCreate.push({
-          date: new Date(currentDate),
-          customerId: subscptn.customerProfileId,
-          planId: subscptn.planId,
-          subscriptionId: subscptn.id,
-          status: DeliveryStatus.PENDING,
-          partnerId: partner.id,
-          messId: subscptn.messId,
-        });
-        currentDate.setDate(currentDate.getDate() + 1);
-      }
-    } else if (
-      subscptn.scheduleType === ScheduleType.CUSTOM &&
-      Array.isArray(subscptn.selectedDays)
-    ) {
-      // ➤ Create deliveries only on selected weekdays
-      const selectedDaysUpper = subscptn.selectedDays.map((d) =>
-        String(d).toUpperCase(),
-      );
-      const weekdayMap = [
-        'SUNDAY',
-        'MONDAY',
-        'TUESDAY',
-        'WEDNESDAY',
-        'THURSDAY',
-        'FRIDAY',
-        'SATURDAY',
-      ];
-
-      if (!subscptn.end_date) {
-        throw new BadRequestException('Subscription end_date is missing');
-      }
-      while (currentDate <= subscptn.end_date) {
-        const dayName = weekdayMap[currentDate.getDay()];
-        if (selectedDaysUpper.includes(dayName)) {
-          deliveriesToCreate.push({
-            date: new Date(currentDate),
-            customerId: subscptn.customerProfileId,
-            planId: subscptn.planId,
-            subscriptionId: subscptn.id,
-            status: DeliveryStatus.PENDING,
-            partnerId: partner.id,
-            messId: subscptn.messId,
-          });
-        }
-        currentDate.setDate(currentDate.getDate() + 1);
-      }
-    }
-
-    if (deliveriesToCreate.length > 0) {
-      await this.prisma.deliveries.createMany({ data: deliveriesToCreate });
-      // Auto-create DeliveryVariation rows for each delivery × plan variation
-      const createdDeliveries = await this.prisma.deliveries.findMany({
-        where: {
-          subscriptionId: subscptn.id,
-          date: { in: deliveriesToCreate.map((d) => d.date) },
-        },
-        select: { id: true },
-      });
-      await this.createDeliveryVariationsByIds(
-        subscptn.planId,
-        createdDeliveries.map((d) => d.id),
-      );
-    }
-    // ✅ Return success response
     return {
-      message: 'Delivery Partner Assigned Succesfully',
+      message: 'Delivery partner assigned successfully',
       data: {
-        subscptn,
-        deliveriesCreated: deliveriesToCreate.length,
+        subscptn: { ...subscptn, deliveryPartnerProfileId: partnerId },
+        deliveriesCreated: created,
+        deliveriesReassigned: reassigned,
       },
     };
   }
 
   async assignPartnerToDeliveries(
     dto: AssignDeliveryPartnerToDeliveriesDto,
-    userId: string,
+    user: RequestUser,
   ) {
     const { partnerId, deliveryIds, subscriptionId, fromDate, toDate } = dto;
 
-    // 1️⃣ Validate partner
-    const partner = await this.prisma.deliveryPartnerProfile.findUnique({
-      where: { id: partnerId },
-    });
-
-    if (!partner) {
-      throw new NotFoundException('Delivery partner not found');
+    // Without a target this would move every delivery of every managed mess.
+    if (!deliveryIds?.length && !subscriptionId) {
+      throw new BadRequestException(
+        'Provide either deliveryIds or subscriptionId',
+      );
     }
 
-    // 2️⃣ Build delivery filter
     const where: any = {
-      mess: {
-        messAdmins: {
-          some: { id: userId },
-        },
-      },
+      ...this.managedBy(user),
+      deletedAt: null,
+      isActive: true,
+      OR: [{ status: DeliveryStatus.PENDING }, { status: null }],
     };
 
     if (deliveryIds?.length) {
@@ -1386,37 +1457,41 @@ export class DeliveriesService {
       where.subscriptionId = subscriptionId;
     }
 
-    if (fromDate || toDate) {
-      where.date = {};
-      if (fromDate) where.date.gte = new Date(fromDate);
-      if (toDate) where.date.lte = new Date(toDate);
+    // A subscription-wide reassignment must not rewrite past days.
+    const from = fromDate
+      ? dayStart(fromDate)
+      : deliveryIds?.length
+        ? undefined
+        : dayStart();
+    if (from || toDate) {
+      where.date = {
+        ...(from && { gte: from }),
+        ...(toDate && { lt: dayEnd(toDate) }),
+      };
     }
 
-    // 3️⃣ Verify deliveries exist
     const deliveries = await this.prisma.deliveries.findMany({
       where,
-      select: { id: true },
+      select: { id: true, messId: true },
     });
 
     if (!deliveries.length) {
-      throw new NotFoundException('No deliveries found for reassignment');
+      throw new NotFoundException('No pending deliveries found for reassignment');
     }
 
-    // 4️⃣ Update deliveries
-    const result = await this.prisma.deliveries.updateMany({
-      where: {
-        id: { in: deliveries.map((d) => d.id) },
-      },
-      data: {
-        partnerId: partnerId,
-        updatedAt: new Date(),
-      },
-    });
+    for (const messId of new Set(deliveries.map((d) => d.messId))) {
+      await this.requirePartnerForMess(partnerId, messId);
+    }
+
+    const totalUpdated = await this.moveDeliveries(
+      deliveries.map((d) => d.id),
+      partnerId,
+    );
 
     return {
       message: 'Delivery partner reassigned successfully',
       data: {
-        totalUpdated: result.count,
+        totalUpdated,
         partnerId,
       },
     };
@@ -1427,7 +1502,7 @@ export class DeliveriesService {
    */
   async listPartnerSubscriptions(
     partnerId: string,
-    userId: string,
+    user: RequestUser,
     page: number = 1,
     limit: number = 20,
   ) {
@@ -1442,7 +1517,10 @@ export class DeliveriesService {
 
     const where = {
       deliveryPartnerProfileId: partnerId,
-      mess: { messAdmins: { some: { userId } } },
+      deletedAt: null,
+      is_active: true,
+      OR: [{ end_date: null }, { end_date: { gte: dayStart() } }],
+      ...this.managedBy(user),
     };
     const total = await this.prisma.userSubscriptions.count({ where });
     const subscriptions = await this.prisma.userSubscriptions.findMany({
@@ -1474,37 +1552,23 @@ export class DeliveriesService {
    * Mess admin: change the delivery partner assigned to an existing subscription/plan.
    * Updates the subscription's own deliveryPartnerProfileId (so any newly generated
    * deliveries default to the new partner) and moves only this subscription's
-   * still-PENDING deliveries over to the new partner — deliveries that are already
-   * COMPLETED/DELIVERED/UNDELIVERED/CANCELLED keep their original partner so delivery
-   * history stays accurate.
+   * still-PENDING deliveries from today onwards — past and finished deliveries keep
+   * their original partner so delivery history stays accurate.
    */
   async changeSubscriptionPartner(
     dto: ChangeSubscriptionPartnerDto,
-    userId: string,
+    user: RequestUser,
   ) {
     const { subscriptionId, partnerId } = dto;
 
     const subscription = await this.prisma.userSubscriptions.findFirst({
-      where: {
-        id: subscriptionId,
-        mess: { messAdmins: { some: { userId } } },
-      },
+      where: { id: subscriptionId, deletedAt: null, ...this.managedBy(user) },
     });
     if (!subscription) {
       throw new NotFoundException('Subscription not found');
     }
 
-    const partner = await this.prisma.deliveryPartnerProfile.findUnique({
-      where: { id: partnerId },
-    });
-    if (!partner) {
-      throw new NotFoundException('Delivery partner not found');
-    }
-    if (partner.messId !== subscription.messId) {
-      throw new BadRequestException(
-        "Delivery partner does not belong to the subscription's mess",
-      );
-    }
+    await this.requirePartnerForMess(partnerId, subscription.messId);
     if (subscription.deliveryPartnerProfileId === partnerId) {
       throw new BadRequestException(
         'Subscription is already assigned to this delivery partner',
@@ -1516,20 +1580,17 @@ export class DeliveriesService {
       data: { deliveryPartnerProfileId: partnerId },
     });
 
-    const result = await this.prisma.deliveries.updateMany({
-      where: {
-        subscriptionId,
-        status: DeliveryStatus.PENDING,
-      },
-      data: { partnerId, updatedAt: new Date() },
-    });
+    const reassigned = await this.moveDeliveries(
+      await this.upcomingPendingDeliveryIds(subscription),
+      partnerId,
+    );
 
     return {
       message: 'Delivery partner changed successfully for subscription',
       data: {
         subscriptionId,
         newPartnerId: partnerId,
-        pendingDeliveriesReassigned: result.count,
+        pendingDeliveriesReassigned: reassigned,
       },
     };
   }
@@ -1593,11 +1654,8 @@ export class DeliveriesService {
     }
 
     // ── Normalise date range ───────────────────────────────────────────────
-    const from = new Date(fromDate);
-    from.setHours(0, 0, 0, 0);
-
-    const to = new Date(toDate);
-    to.setHours(23, 59, 59, 999);
+    const from = dayStart(fromDate);
+    const to = new Date(dayEnd(toDate).getTime() - 1);
 
     if (isNaN(from.getTime()) || isNaN(to.getTime())) {
       throw new BadRequestException(
@@ -1840,30 +1898,45 @@ export class DeliveriesService {
   async updatePartnerDeliverySequences(
     partnerId: string,
     dto: UpdateDeliverySequenceDto,
-    user: any,
+    user: RequestUser,
   ) {
-    for (const { delivery_id, new_sequence } of dto.deliveries) {
-      await this.prisma.deliveryAssignment.upsert({
-        where: { deliveryId: delivery_id },
-        update: {
-          deliveryPartnerId: partnerId,
-          sequence: new_sequence,
-        },
-        create: {
-          deliveryPartnerId: partnerId,
-          deliveryId: delivery_id,
-          sequence: new_sequence,
-        },
-      });
-
-      await this.prisma.deliveries.update({
-        where: { id: delivery_id },
-        data: {
-          partnerId: partnerId,
-          sequence: new_sequence,
-        },
-      });
+    const partner = await this.prisma.deliveryPartnerProfile.findFirst({
+      where: { id: partnerId, ...this.managedBy(user) },
+    });
+    if (!partner) {
+      throw new NotFoundException('Delivery partner not found');
     }
+
+    const ids = [...new Set(dto.deliveries.map((d) => d.delivery_id))];
+    const valid = await this.prisma.deliveries.count({
+      where: { id: { in: ids }, messId: partner.messId, deletedAt: null },
+    });
+    if (valid !== ids.length) {
+      throw new BadRequestException(
+        "Some deliveries were not found in this delivery partner's mess",
+      );
+    }
+
+    await this.prisma.$transaction(
+      dto.deliveries.flatMap(({ delivery_id, new_sequence }) => [
+        this.prisma.deliveryAssignment.upsert({
+          where: { deliveryId: delivery_id },
+          update: {
+            deliveryPartnerId: partnerId,
+            sequence: new_sequence,
+          },
+          create: {
+            deliveryPartnerId: partnerId,
+            deliveryId: delivery_id,
+            sequence: new_sequence,
+          },
+        }),
+        this.prisma.deliveries.update({
+          where: { id: delivery_id },
+          data: { partnerId, sequence: new_sequence },
+        }),
+      ]),
+    );
 
     return { message: 'Sequence updated successfully' };
   }

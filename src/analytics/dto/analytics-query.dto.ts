@@ -1,5 +1,9 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsDateString, IsOptional, IsString } from 'class-validator';
+import {
+  GraphFrequency,
+  IsGraphFrequency,
+} from 'src/common/utility/graph-frequency.util';
 
 export class AnalyticsQueryDto {
   @ApiPropertyOptional({
@@ -85,4 +89,9 @@ export class AnalyticsQueryDto {
   @IsOptional()
   @IsString()
   agentId?: string;
+}
+
+export class RevenueGraphQueryDto extends AnalyticsQueryDto {
+  @IsGraphFrequency()
+  frequency?: GraphFrequency;
 }

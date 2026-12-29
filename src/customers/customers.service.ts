@@ -1,3 +1,4 @@
+import { dayEnd, dayRange, dayStart, toDeliveryDate } from 'src/common/utility/delivery-date.util';
 import {
   Injectable,
   NotFoundException,
@@ -233,7 +234,7 @@ export class CustomerService {
     // row is simply created below, same as for a brand-new customer.
 
     // 4️⃣ Calculate duration and price
-    const startDate = new Date(start_date);
+    const startDate = toDeliveryDate(start_date);
     if (isNaN(startDate.getTime())) {
       throw new BadRequestException('Invalid start_date');
     }
@@ -242,7 +243,7 @@ export class CustomerService {
     let endDate: Date;
 
     if (end_date) {
-      endDate = new Date(end_date);
+      endDate = toDeliveryDate(end_date);
     } else if (plan.isMonthlyPlan) {
       // Default: 1 calendar month, last day inclusive
       const endExclusive = new Date(
@@ -1219,7 +1220,7 @@ export class CustomerService {
     // clamped to 0 so a customer who has paid in advance never shows a negative due amount.
     const ledgerTotals = await this.prisma.customerMessTransaction.groupBy({
       by: ['type'],
-      where: { customerProfileId: customer.id },
+      where: { customerProfileId: customer.id, deletedAt: null },
       _sum: { amount: true },
     });
     const totalDebit = Number(
@@ -1466,11 +1467,11 @@ export class CustomerService {
     if (!plan) throw new BadRequestException('Plan not found');
 
     // ─── 5. Parse & validate dates ────────────────────────────────────────
-    const startDate = new Date(start_date);
+    const startDate = toDeliveryDate(start_date);
     if (isNaN(startDate.getTime()))
       throw new BadRequestException('Invalid start_date');
 
-    const endDate = new Date(end_date);
+    const endDate = toDeliveryDate(end_date);
     if (isNaN(endDate.getTime()))
       throw new BadRequestException('Invalid end_date');
     if (endDate < startDate)
@@ -1688,8 +1689,8 @@ export class CustomerService {
     // ✅ Find subscriptions active on that date
     const subscriptions = await this.prisma.userSubscriptions.findMany({
       where: {
-        start_date: { lte: inputDate },
-        OR: [{ end_date: null }, { end_date: { gte: inputDate } }],
+        start_date: { lt: dayEnd(inputDate) },
+        OR: [{ end_date: null }, { end_date: { gte: dayStart(inputDate) } }],
         is_active: true,
       },
       include: {
@@ -1853,8 +1854,8 @@ export class CustomerService {
       );
     }
 
-    const pauseStart = new Date(pause_start_date);
-    const pauseEnd = new Date(pause_end_date);
+    const pauseStart = toDeliveryDate(pause_start_date);
+    const pauseEnd = toDeliveryDate(pause_end_date);
 
     // 2️⃣ Fetch subscription
     const subscription = await this.prisma.userSubscriptions.findUnique({
@@ -1912,11 +1913,11 @@ export class CustomerService {
 
     // 6️⃣ Separate completed vs remaining deliveries
     const completedDeliveries = allDeliveries.filter(
-      (d) => d.date < pauseStart,
+      (d) => d.date < dayStart(pauseStart),
     );
 
     const remainingDeliveries = allDeliveries.filter(
-      (d) => d.date >= pauseStart,
+      (d) => d.date >= dayStart(pauseStart),
     );
 
     if (remainingDeliveries.length === 0) {
@@ -2017,7 +2018,7 @@ export class CustomerService {
     }
 
     // Calculate duration and price
-    const startDate = new Date(start_date);
+    const startDate = toDeliveryDate(start_date);
     if (isNaN(startDate.getTime())) {
       throw new BadRequestException('Invalid start_date');
     }
@@ -2041,7 +2042,7 @@ export class CustomerService {
       return new Date(startDate);
     };
 
-    const endDate = end_date ? new Date(end_date) : deriveDefaultEndDate();
+    const endDate = end_date ? toDeliveryDate(end_date) : deriveDefaultEndDate();
     if (isNaN(endDate.getTime())) {
       throw new BadRequestException('Invalid end_date');
     }
@@ -2311,10 +2312,10 @@ export class CustomerService {
       dto || {};
 
     const cancelStartDate = cancellation_start_date
-      ? new Date(cancellation_start_date)
+      ? toDeliveryDate(cancellation_start_date)
       : null;
     const cancelEndDate = cancellation_end_date
-      ? new Date(cancellation_end_date)
+      ? toDeliveryDate(cancellation_end_date)
       : null;
     const currentDate = new Date();
 
@@ -2376,10 +2377,7 @@ export class CustomerService {
       const result = await this.prisma.deliveries.deleteMany({
         where: {
           subscriptionId,
-          date: {
-            gte: cancelStartDate,
-            lte: cancelEndDate,
-          },
+          date: dayRange(cancelStartDate, cancelEndDate),
         },
       });
       deletedDeliveriesCount = result.count;
@@ -2489,8 +2487,8 @@ export class CustomerService {
       );
     }
 
-    const pauseStart = new Date(pause_start_date);
-    const pauseEnd = new Date(pause_end_date);
+    const pauseStart = toDeliveryDate(pause_start_date);
+    const pauseEnd = toDeliveryDate(pause_end_date);
     const currentDate = new Date();
 
     // 2️⃣ Ensure pause start is at least 2 days from now
@@ -2545,11 +2543,11 @@ export class CustomerService {
 
     // 6️⃣ Separate completed vs remaining deliveries
     const completedDeliveries = allDeliveries.filter(
-      (d) => d.date < pauseStart,
+      (d) => d.date < dayStart(pauseStart),
     );
 
     const remainingDeliveries = allDeliveries.filter(
-      (d) => d.date >= pauseStart,
+      (d) => d.date >= dayStart(pauseStart),
     );
 
     if (remainingDeliveries.length === 0) {
@@ -2694,7 +2692,7 @@ export class CustomerService {
     }
 
     // ─── 5. Parse & validate dates ──────────────────────────────────────────
-    const startDate = new Date(start_date);
+    const startDate = toDeliveryDate(start_date);
     if (isNaN(startDate.getTime()))
       throw new BadRequestException('Invalid start_date');
 
@@ -2715,7 +2713,7 @@ export class CustomerService {
       return new Date(startDate); // daily plan defaults to single day
     };
 
-    const endDate = end_date ? new Date(end_date) : deriveDefaultEndDate();
+    const endDate = end_date ? toDeliveryDate(end_date) : deriveDefaultEndDate();
     if (isNaN(endDate.getTime()))
       throw new BadRequestException('Invalid end_date');
     if (endDate < startDate)
@@ -2898,7 +2896,7 @@ export class CustomerService {
 
     const ledgerTotals = await this.prisma.customerMessTransaction.groupBy({
       by: ['type'],
-      where: { customerProfileId: customerProfile.id },
+      where: { customerProfileId: customerProfile.id, deletedAt: null },
       _sum: { amount: true },
     });
     const totalDebitAll = Number(
@@ -2957,33 +2955,11 @@ export class CustomerService {
     if (!subscription.CustomerProfile)
       throw new BadRequestException('Customer profile not found');
 
-    const startOfDay = new Date(
-      Date.UTC(
-        targetDate.getUTCFullYear(),
-        targetDate.getUTCMonth(),
-        targetDate.getUTCDate(),
-        0,
-        0,
-        0,
-        0,
-      ),
-    );
-    const endOfDay = new Date(
-      Date.UTC(
-        targetDate.getUTCFullYear(),
-        targetDate.getUTCMonth(),
-        targetDate.getUTCDate(),
-        23,
-        59,
-        59,
-        999,
-      ),
-    );
 
     const delivery = await this.prisma.deliveries.findFirst({
       where: {
         subscriptionId,
-        date: { gte: startOfDay, lte: endOfDay },
+        date: dayRange(targetDate),
         isActive: true,
       },
     });
@@ -3402,7 +3378,7 @@ export class CustomerService {
         'Subscription has no end date to extend from',
       );
 
-    const newEndDate = new Date(new_end_date);
+    const newEndDate = toDeliveryDate(new_end_date);
     if (isNaN(newEndDate.getTime()))
       throw new BadRequestException('Invalid new_end_date');
     if (newEndDate <= subscription.end_date) {
@@ -3535,33 +3511,11 @@ export class CustomerService {
     if (isNaN(targetDate.getTime()))
       throw new BadRequestException('Invalid date format. Use YYYY-MM-DD.');
 
-    const startOfDay = new Date(
-      Date.UTC(
-        targetDate.getUTCFullYear(),
-        targetDate.getUTCMonth(),
-        targetDate.getUTCDate(),
-        0,
-        0,
-        0,
-        0,
-      ),
-    );
-    const endOfDay = new Date(
-      Date.UTC(
-        targetDate.getUTCFullYear(),
-        targetDate.getUTCMonth(),
-        targetDate.getUTCDate(),
-        23,
-        59,
-        59,
-        999,
-      ),
-    );
 
     const delivery = await this.prisma.deliveries.findFirst({
       where: {
         subscriptionId,
-        date: { gte: startOfDay, lte: endOfDay },
+        date: dayRange(targetDate),
         isActive: true,
       },
     });

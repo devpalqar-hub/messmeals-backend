@@ -427,6 +427,8 @@ export class DeliveriesController {
     );
   }
 
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.MESSADMIN, Role.SUPERADMIN)
   @ApiOperation({
     summary: 'Update delivery partner',
     description: 'Updates the assigned delivery partner for a delivery.',
@@ -435,8 +437,9 @@ export class DeliveriesController {
   updatePartner(
     @Param('id') id: string,
     @Body() updatestatusdto: AssignDeliveryPartnerDto,
+    @Req() req,
   ) {
-    return this.deliveriesService.updatePartner(id, updatestatusdto);
+    return this.deliveriesService.updatePartner(id, updatestatusdto, req.user);
   }
 
   @ApiOperation({
@@ -498,21 +501,22 @@ export class DeliveriesController {
   }
 
   // phase 2 api.
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.MESSADMIN, Role.SUPERADMIN)
   @ApiOperation({
     summary: 'Assign partner to subscription',
     description: 'Assigns a delivery partner to a subscription.',
   })
   @Patch('assign/partner/subscription')
   AssignPartner(
-    @Param('id') id: string,
     @Body() dto: AssignDeliveryPartnerPhs2Dto,
     @Req() req,
   ) {
-    return this.deliveriesService.AssignPartner(dto, req.user.id);
+    return this.deliveriesService.AssignPartner(dto, req.user);
   }
 
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.MESSADMIN, Role.SUPERADMIN)
   @ApiOperation({
     summary: 'Assign partner to deliveries',
     description: 'Assigns a delivery partner to deliveries.',
@@ -522,10 +526,11 @@ export class DeliveriesController {
     @Body() dto: AssignDeliveryPartnerToDeliveriesDto,
     @Req() req,
   ) {
-    return this.deliveriesService.assignPartnerToDeliveries(dto, req.user.id);
+    return this.deliveriesService.assignPartnerToDeliveries(dto, req.user);
   }
 
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.MESSADMIN, Role.SUPERADMIN)
   @ApiOperation({
     summary: 'List subscriptions assigned to a delivery partner',
     description:
@@ -544,13 +549,14 @@ export class DeliveriesController {
   ) {
     return this.deliveriesService.listPartnerSubscriptions(
       partnerId,
-      req.user.id,
+      req.user,
       page,
       limit,
     );
   }
 
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.MESSADMIN, Role.SUPERADMIN)
   @ApiOperation({
     summary: 'Change delivery partner for a subscription',
     description:
@@ -567,7 +573,7 @@ export class DeliveriesController {
   ) {
     return this.deliveriesService.changeSubscriptionPartner(
       dto,
-      req.user.id,
+      req.user,
     );
   }
 

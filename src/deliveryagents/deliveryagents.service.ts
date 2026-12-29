@@ -1,3 +1,4 @@
+import { dayEnd, dayRange, dayStart } from 'src/common/utility/delivery-date.util';
 import {
   Injectable,
   NotFoundException,
@@ -343,9 +344,17 @@ export class DeliveryAgentService {
       throw new NotFoundException('Partner Not found');
     }
 
-    partner.isonline = is_online;
+    if (typeof is_online !== 'boolean') {
+      throw new BadRequestException('is_online must be true or false');
+    }
 
-    return { message: 'Online Status Updated', data: partner };
+    const updated = await this.prisma.deliveryPartnerProfile.update({
+      where: { userId },
+      data: { isonline: is_online },
+      select: { isonline: true },
+    });
+
+    return { message: 'Online Status Updated', data: updated };
   }
 
   async DeliveryStats(
@@ -376,6 +385,8 @@ export class DeliveryAgentService {
     // 2️⃣ Base where condition (always applied)
     const where: any = {
       partnerId: profile.id,
+      deletedAt: null,
+      isActive: true,
     };
 
     // 3️⃣ Status filter (optional)
@@ -384,20 +395,8 @@ export class DeliveryAgentService {
     }
 
     // 4️⃣ Date filters (optional)
-    if (filters?.date1 && filters?.date2) {
-      where.date = {
-        gte: new Date(filters.date1),
-        lte: new Date(filters.date2),
-      };
-    } else if (filters?.date1) {
-      const start = new Date(filters.date1);
-      const end = new Date(filters.date1);
-      end.setHours(23, 59, 59, 999);
-
-      where.date = {
-        gte: start,
-        lte: end,
-      };
+    if (filters?.date1) {
+      where.date = dayRange(filters.date1, filters.date2 ?? filters.date1);
     }
 
     // 5️⃣ Variation filter (optional)
@@ -420,6 +419,8 @@ export class DeliveryAgentService {
     const totalDeliveriesCount = await this.prisma.deliveries.count({
       where: {
         partnerId: profile.id,
+        deletedAt: null,
+        isActive: true,
       },
     });
 
@@ -513,6 +514,8 @@ export class DeliveryAgentService {
     // 2️⃣ Build WHERE filter
     const where: any = {
       partnerId: profileId,
+      deletedAt: null,
+      isActive: true,
     };
 
     if (status) {
@@ -520,13 +523,7 @@ export class DeliveryAgentService {
     }
 
     if (date) {
-      const startOfDay = new Date(date + 'T00:00:00.000Z');
-      const endOfDay = new Date(date + 'T23:59:59.999Z');
-
-      where.date = {
-        gte: startOfDay,
-        lte: endOfDay,
-      };
+      where.date = dayRange(date);
     }
 
     // 3️⃣ Fetch deliveries (pagination added)
@@ -608,7 +605,6 @@ export class DeliveryAgentService {
   }
 
   async activeOrders(userId: string, page: number = 1, limit: number = 10) {
-    const today = new Date();
     page = Math.max(1, Number(page) || 1);
     limit = Math.min(100, Math.max(1, Number(limit) || 10));
 
@@ -628,9 +624,10 @@ export class DeliveryAgentService {
     const activeWhere = {
       deliveryPartnerProfileId: profileId,
       is_active: true,
+      deletedAt: null,
       cancelled_on: null,
-      start_date: { lte: today },
-      OR: [{ end_date: null }, { end_date: { gte: today } }],
+      start_date: { lt: dayEnd() },
+      OR: [{ end_date: null }, { end_date: { gte: dayStart() } }],
     };
     const total = await this.prisma.userSubscriptions.count({
       where: activeWhere,

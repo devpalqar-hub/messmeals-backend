@@ -2,6 +2,7 @@ import { Injectable, BadRequestException } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { startOfDay, endOfDay } from 'date-fns';
 import { TransactionsService } from 'src/transactions/transactions.service';
+import { bucketByFrequency } from 'src/common/utility/graph-frequency.util';
 
 @Injectable()
 export class AnalyticsService {
@@ -170,26 +171,14 @@ export class AnalyticsService {
       orderBy: { processedAt: 'asc' },
     });
 
-    // build per-day buckets
-    const buckets: Record<string, number> = {};
-    const cur = new Date(from);
-    while (cur <= to) {
-      const key = cur.toISOString().slice(0, 10);
-      buckets[key] = 0;
-      cur.setDate(cur.getDate() + 1);
-    }
-
-    for (const p of payments) {
-      if (!p.processedAt) continue; // guard against nullable processedAt
-      const proc = new Date(p.processedAt);
-      const k = proc.toISOString().slice(0, 10);
-      buckets[k] = (buckets[k] || 0) + Number(p.amount || 0);
-    }
-
-    const series = Object.keys(buckets).map((d) => ({
-      date: d,
-      revenue: buckets[d],
-    }));
+    const series = bucketByFrequency(
+      payments,
+      from,
+      to,
+      query.frequency,
+      (p) => p.processedAt,
+      (p) => Number(p.amount || 0),
+    ).map(({ date, total }) => ({ date, revenue: total }));
     return {
       series,
       startDate: from.toISOString(),

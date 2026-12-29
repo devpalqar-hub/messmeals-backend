@@ -30,6 +30,7 @@ export class AssignDeliveryPartnerToDeliveriesDto {
   // Option 1: assign for specific deliveries
   @IsOptional()
   @IsArray()
+  @IsString({ each: true })
   deliveryIds?: string[];
 
   // Option 2: assign for a subscription (date filtered)
