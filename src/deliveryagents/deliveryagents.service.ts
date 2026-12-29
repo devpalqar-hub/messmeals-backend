@@ -343,9 +343,17 @@ export class DeliveryAgentService {
       throw new NotFoundException('Partner Not found');
     }
 
-    partner.isonline = is_online;
+    if (typeof is_online !== 'boolean') {
+      throw new BadRequestException('is_online must be true or false');
+    }
 
-    return { message: 'Online Status Updated', data: partner };
+    const updated = await this.prisma.deliveryPartnerProfile.update({
+      where: { userId },
+      data: { isonline: is_online },
+      select: { isonline: true },
+    });
+
+    return { message: 'Online Status Updated', data: updated };
   }
 
   async DeliveryStats(
@@ -376,6 +384,8 @@ export class DeliveryAgentService {
     // 2️⃣ Base where condition (always applied)
     const where: any = {
       partnerId: profile.id,
+      deletedAt: null,
+      isActive: true,
     };
 
     // 3️⃣ Status filter (optional)
@@ -387,7 +397,7 @@ export class DeliveryAgentService {
     if (filters?.date1 && filters?.date2) {
       where.date = {
         gte: new Date(filters.date1),
-        lte: new Date(filters.date2),
+        lte: new Date(new Date(filters.date2).setHours(23, 59, 59, 999)),
       };
     } else if (filters?.date1) {
       const start = new Date(filters.date1);
@@ -420,6 +430,8 @@ export class DeliveryAgentService {
     const totalDeliveriesCount = await this.prisma.deliveries.count({
       where: {
         partnerId: profile.id,
+        deletedAt: null,
+        isActive: true,
       },
     });
 
@@ -513,6 +525,8 @@ export class DeliveryAgentService {
     // 2️⃣ Build WHERE filter
     const where: any = {
       partnerId: profileId,
+      deletedAt: null,
+      isActive: true,
     };
 
     if (status) {
@@ -628,9 +642,14 @@ export class DeliveryAgentService {
     const activeWhere = {
       deliveryPartnerProfileId: profileId,
       is_active: true,
+      deletedAt: null,
       cancelled_on: null,
       start_date: { lte: today },
-      OR: [{ end_date: null }, { end_date: { gte: today } }],
+      // end_date is stored as a date, so compare with the start of today.
+      OR: [
+        { end_date: null },
+        { end_date: { gte: new Date(new Date().setHours(0, 0, 0, 0)) } },
+      ],
     };
     const total = await this.prisma.userSubscriptions.count({
       where: activeWhere,
