@@ -1096,6 +1096,8 @@ export class DeliveryWorkService {
           ? { lat: plan.originLat, lng: plan.originLng }
           : null,
       polylines: (plan.polylines as string[] | null) ?? [],
+      /** Set when some or all of the polylines are straight lines, not roads. */
+      routingError: this.routes.routingError(plan.id),
       summary: {
         ...counts,
         completed: counts.totalStops > 0 && counts.pending === 0,

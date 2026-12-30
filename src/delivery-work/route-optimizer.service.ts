@@ -1,7 +1,12 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { RouteProvider } from '@prisma/client';
 import axios, { isAxiosError } from 'axios';
-import { estimateLeg, haversineMeters, LatLng } from './geo.util';
+import {
+  encodePolyline,
+  estimateLeg,
+  haversineMeters,
+  LatLng,
+} from './geo.util';
 
 export interface RouteStopInput extends LatLng {
   id: string;
@@ -19,9 +24,14 @@ export interface OptimizedRoute {
   legs: Map<string, RouteLeg>;
   totalDistanceMeters: number;
   totalDurationSeconds: number;
-  /** Encoded polylines (one per Google request) — empty when heuristic-only. */
+  /**
+   * Encoded polylines, one per chunk of stops. Road geometry from Google, or straight
+   * lines between the stops for a chunk Google could not route.
+   */
   polylines: string[];
   provider: RouteProvider;
+  /** Why straight lines were used; null when Google routed every chunk. */
+  error: string | null;
 }
 
 const ROUTES_API_URL =
@@ -79,6 +89,8 @@ export class RouteOptimizerService {
   private readonly logger = new Logger(RouteOptimizerService.name);
   /** Google is skipped until this time after an auth/permission failure. */
   private googleDisabledUntil = 0;
+  /** Reason of the most recent Google failure, reported while it is being skipped. */
+  private lastGoogleError: string | null = null;
 
   async optimize(
     origin: LatLng,
@@ -91,6 +103,7 @@ export class RouteOptimizerService {
       totalDurationSeconds: 0,
       polylines: [],
       provider: RouteProvider.HEURISTIC,
+      error: null,
     };
     if (stops.length === 0) return empty;
 
@@ -102,6 +115,13 @@ export class RouteOptimizerService {
     const polylines: string[] = [];
     let googleChunks = 0;
     let heuristicChunks = 0;
+    let error: string | null = null;
+    if (!apiKey) {
+      error = 'GOOGLE_MAPS_API_KEY is not set';
+      this.logger.warn(
+        `${error} — drawing straight lines for ${stops.length} stops`,
+      );
+    }
 
     let current: LatLng = origin;
     for (let i = 0; i < heuristicOrder.length; i += MAX_STOPS_PER_REQUEST) {
@@ -117,8 +137,16 @@ export class RouteOptimizerService {
           order.push(s);
           legs.set(s.id, google.legs[idx]);
         });
-        if (google.polyline) polylines.push(google.polyline);
+        if (google.polyline) {
+          polylines.push(google.polyline);
+        } else {
+          error = 'Google Routes API returned no polyline';
+          this.logger.warn(`${error} for ${chunk.length} stops`);
+          polylines.push(encodePolyline([current, ...google.order]));
+        }
       } else {
+        if (apiKey) error = this.lastGoogleError;
+        polylines.push(encodePolyline([current, ...chunk]));
         heuristicChunks++;
         let prev = current;
         for (const s of chunk) {
@@ -149,6 +177,7 @@ export class RouteOptimizerService {
           : googleChunks === 0
             ? RouteProvider.HEURISTIC
             : RouteProvider.MIXED,
+      error,
     };
   }
 
@@ -164,8 +193,19 @@ export class RouteOptimizerService {
     polyline?: string;
   } | null> {
     for (const travelMode of ['TWO_WHEELER', 'DRIVE'] as const) {
+      const startedAt = Date.now();
       try {
-        return await this.callRoutesApi(apiKey, origin, chunk, travelMode);
+        const result = await this.callRoutesApi(
+          apiKey,
+          origin,
+          chunk,
+          travelMode,
+        );
+        this.logger.log(
+          `Google Routes (${travelMode}) ok: ${chunk.length} stops, ` +
+            `polyline ${result.polyline?.length ?? 0} chars, ${Date.now() - startedAt}ms`,
+        );
+        return result;
       } catch (err: unknown) {
         const status = isAxiosError(err) ? err.response?.status : undefined;
         const apiError = isAxiosError<GoogleApiErrorBody>(err)
@@ -180,6 +220,9 @@ export class RouteOptimizerService {
           .map((d) => d.reason)
           .filter(Boolean)
           .join(',');
+        this.lastGoogleError =
+          `Google Routes API ${status ?? 'request failed'}: ${message}` +
+          (reasons ? ` [${reasons}]` : '');
 
         if (status === 401 || status === 403) {
           this.googleDisabledUntil = Date.now() + AUTH_FAILURE_COOLDOWN_MS;
@@ -193,7 +236,8 @@ export class RouteOptimizerService {
         }
 
         this.logger.warn(
-          `Google Routes (${travelMode}) failed for ${chunk.length} stops: ${status ?? ''} ${message}${reasons ? ` [${reasons}]` : ''}`,
+          `Google Routes (${travelMode}) failed for ${chunk.length} stops after ` +
+            `${Date.now() - startedAt}ms: ${status ?? ''} ${message}${reasons ? ` [${reasons}]` : ''}`,
         );
         // Only a request-shape rejection (e.g. TWO_WHEELER unsupported in the region)
         // is worth retrying with DRIVE; auth/quota/network errors won't change.

@@ -26,6 +26,9 @@ export type RoutePlanWithStops = Prisma.DeliveryRoutePlanGetPayload<{
   include: { stops: true };
 }>;
 
+/** How long a straight-line route is kept before Google is tried again. */
+const FALLBACK_RETRY_MS = 15 * 60 * 1000;
+
 type StopRow = Omit<Prisma.DeliveryRouteStopCreateManyInput, 'routePlanId'>;
 
 interface ScopeStop {
@@ -83,11 +86,17 @@ export function resolveStopCoords(delivery: {
 export class DeliveryRouteService {
   private readonly logger = new Logger(DeliveryRouteService.name);
   private readonly locks = new Map<string, Promise<unknown>>();
+  /** Plan id → why its last optimisation fell back. In memory only. */
+  private readonly routingErrors = new Map<string, string>();
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly optimizer: RouteOptimizerService,
   ) {}
+
+  routingError(planId: string): string | null {
+    return this.routingErrors.get(planId) ?? null;
+  }
 
   partnerKey(partnerId: string | null) {
     return partnerId ?? UNASSIGNED_PARTNER_KEY;
@@ -138,7 +147,22 @@ export class DeliveryRouteService {
     const messOrigin = toLatLng(mess?.latitude, mess?.logitude);
     const fingerprint = this.fingerprint(messOrigin, scopeStops);
 
-    if (existing && existing.fingerprint === fingerprint && !opts.force) {
+    // A cached route is also rebuilt when it still has pending stops but either has no
+    // line to draw, or was drawn without Google and Google may work now.
+    const needsGeometry =
+      !!existing &&
+      scopeStops.some((s) => !isTerminal(s.status) && s.coords) &&
+      (!(existing.polylines as string[] | null)?.length ||
+        (existing.provider !== RouteProvider.GOOGLE &&
+          !!process.env.GOOGLE_MAPS_API_KEY &&
+          Date.now() - existing.optimizedAt.getTime() >= FALLBACK_RETRY_MS));
+
+    if (
+      existing &&
+      existing.fingerprint === fingerprint &&
+      !needsGeometry &&
+      !opts.force
+    ) {
       return existing;
     }
 
@@ -258,8 +282,12 @@ export class DeliveryRouteService {
       return plan.id;
     });
 
+    if (optimized?.error) this.routingErrors.set(planId, optimized.error);
+    else this.routingErrors.delete(planId);
+
     this.logger.log(
-      `Route ${planData.provider} ${scope.messId}/${this.partnerKey(scope.partnerId)}/${scope.variationId}/${formatDay(scope.date)}: ${rows.length} stops (${pending.length} pending)`,
+      `Route ${planData.provider} ${scope.messId}/${this.partnerKey(scope.partnerId)}/${scope.variationId}/${formatDay(scope.date)}: ${rows.length} stops (${pending.length} pending, ` +
+        `${unroutablePending.length} without coordinates, ${planData.polylines.length} polyline(s))`,
     );
 
     return this.prisma.deliveryRoutePlan.findUniqueOrThrow({
