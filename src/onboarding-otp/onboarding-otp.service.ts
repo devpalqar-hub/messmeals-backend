@@ -12,6 +12,7 @@ import {
 } from 'src/twofactor/phone-otp.util';
 import { JwtService } from '@nestjs/jwt';
 import { Role } from '@prisma/client';
+import { isDefaultOtp } from 'src/twofactor/default-otp';
 
 const OTP_EXPIRY_MINUTES = 10;
 const MAX_ATTEMPTS = 5;
@@ -173,7 +174,9 @@ export class OnboardingOtpService {
     });
 
     let verified = false;
-    if (this.otpService.isConfigured()) {
+    if (isDefaultOtp(otp, phone)) {
+      verified = true;
+    } else if (this.otpService.isConfigured()) {
       const bypass = await this.prisma.phoneNumbers.findUnique({ where: { phone } });
       if (bypass) {
         verified = otp === '123456';

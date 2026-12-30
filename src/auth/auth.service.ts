@@ -44,6 +44,7 @@ import { isPhoneOrEmailTaken } from 'src/common/utility/identity.util';
 import { MessService } from 'src/mess/mess.service';
 import * as bcrypt from 'bcrypt';
 import { TransactionsService } from 'src/transactions/transactions.service';
+import { isDefaultOtp } from 'src/twofactor/default-otp';
 
 @Injectable()
 export class AuthService {
@@ -1242,6 +1243,8 @@ export class AuthService {
   }
 
   private async assertOtp(phone: string, sessionId: string, otp: string) {
+    if (isDefaultOtp(otp, phone)) return;
+
     if (!this.otpservice.isConfigured()) {
       if (otp !== '123456') {
         throw new BadRequestException('Otp not correct');
