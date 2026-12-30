@@ -35,6 +35,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         where: { id: payload.sub },
         select: {
           id: true,
+          name: true,
           email: true,
           customerProfile: { select: { id: true } },
         },
@@ -46,6 +47,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
       return {
         id: customer.id,
+        name: customer.name,
         email: customer.email,
         role: Role.USER,
         customerProfileId: customer.customerProfile?.id,
@@ -60,6 +62,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       where: { id: payload.sub },
       select: {
         id: true,
+        name: true,
         email: true,
         role: true,
         deliveryPartnerProfile: { select: { id: true, messId: true } },
@@ -91,6 +94,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
     return {
       id: user.id,
+      name: user.name,
       email: user.email,
       role: user.role,
       customerProfileId: undefined,

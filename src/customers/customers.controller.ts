@@ -361,7 +361,6 @@ export class CustomerController {
   })
   async getAllMesses(@Req() req) {
     const userId = req.user?.id;
-    console.log('Extracted userId from JWT payload:', userId);
     if (!userId) {
       throw new NotFoundException('User not found in request');
     }

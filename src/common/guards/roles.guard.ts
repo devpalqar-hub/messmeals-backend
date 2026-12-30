@@ -15,8 +15,6 @@ export class RolesGuard implements CanActivate {
     if (!requiredRoles) return true;
 
     const { user } = context.switchToHttp().getRequest();
-    console.log('Required Roles:', requiredRoles);
-    console.log('User Role:', user.role);
 
     // ✅ SUPERADMIN has full access to all endpoints
     if (user.role === 'SUPERADMIN') {

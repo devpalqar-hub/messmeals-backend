@@ -1,4 +1,4 @@
-import { Injectable, BadRequestException } from '@nestjs/common';
+import { Injectable, BadRequestException, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   S3Client,
@@ -10,6 +10,8 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 @Injectable()
 export class S3Service {
+  private readonly logger = new Logger(S3Service.name);
+
   private s3Client: S3Client;
   private bucketName: string;
 
@@ -47,8 +49,6 @@ export class S3Service {
     file: Express.Multer.File,
     folder: string = 'uploads',
   ): Promise<string> {
-    console.log('[S3 DEBUG] uploadFile called');
-
     if (!file) {
       throw new BadRequestException('No file provided');
     }
@@ -58,15 +58,6 @@ export class S3Service {
     const fileExtension = file.originalname.split('.').pop();
     const fileName = `${folder}/${timestamp}-${randomString}.${fileExtension}`;
 
-    console.log('[S3 DEBUG] Prepared upload params', {
-      bucket: this.bucketName,
-      region: this.configService.get('AWS_REGION'),
-      key: fileName,
-      contentType: file.mimetype,
-      bufferExists: !!file.buffer,
-      bufferLength: file.buffer?.length,
-    });
-
     try {
       const command = new PutObjectCommand({
         Bucket: this.bucketName,
@@ -75,19 +66,15 @@ export class S3Service {
         ContentType: file.mimetype,
       });
 
-      console.log('[S3 DEBUG] Sending PutObjectCommand...');
       await this.s3Client.send(command);
-      console.log('[S3 DEBUG] PutObjectCommand SUCCESS');
 
       return `https://${this.bucketName}.s3.${this.configService.get(
         'AWS_REGION',
       )}.amazonaws.com/${fileName}`;
     } catch (error) {
-      console.error('[S3 DEBUG] PutObjectCommand FAILED', {
-        name: error?.name,
-        message: error?.message,
-        metadata: error?.$metadata,
-      });
+      this.logger.error(
+        `S3 upload failed for ${fileName}: ${error?.name} ${error?.message}`,
+      );
 
       throw new BadRequestException(`Failed to upload file: ${error.message}`);
     }

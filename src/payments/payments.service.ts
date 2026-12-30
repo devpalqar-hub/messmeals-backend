@@ -2,6 +2,7 @@ import {
   Injectable,
   BadRequestException,
   NotFoundException,
+  Logger,
 } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { DeliveryStatus, ScheduleType } from '@prisma/client';
@@ -14,6 +15,8 @@ export type PaymentPurpose = 'NEW_BOOKING' | 'EXTENSION';
 
 @Injectable()
 export class PaymentsService {
+  private readonly logger = new Logger(PaymentsService.name);
+
   private razorpayKeyId = process.env.RAZORPAY_KEY_ID;
   private razorpayKeySecret = process.env.RAZORPAY_KEY_SECRET;
 
@@ -22,14 +25,8 @@ export class PaymentsService {
     private readonly transactionsService: TransactionsService,
   ) {
     if (!this.razorpayKeyId || !this.razorpayKeySecret) {
-      console.warn(
-        '[RAZORPAY DEBUG] RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET is not set. ' +
-          'Payment links will be SIMULATED (a fake rzp.io URL that cannot actually be paid) ' +
-          'and webhook signatures cannot be verified. Set both env vars to use real Razorpay.',
-      );
-    } else {
-      console.log(
-        `[RAZORPAY DEBUG] Razorpay configured. keyId=${this.razorpayKeyId.slice(0, 8)}... (live payment links enabled)`,
+      this.logger.warn(
+        'Razorpay keys are not set: payment links are SIMULATED and webhooks cannot be verified',
       );
     }
   }
@@ -49,16 +46,6 @@ export class PaymentsService {
     purpose: PaymentPurpose = 'NEW_BOOKING',
     extraMeta?: Record<string, any>,
   ) {
-    console.log('[RAZORPAY DEBUG] createPaymentOrder called', {
-      subscriptionId,
-      amount,
-      customerEmail,
-      customerPhone,
-      purpose,
-      successUrl,
-      cancelUrl,
-    });
-
     try {
       // Validate subscription exists
       const subscription = await this.prisma.userSubscriptions.findUnique({
@@ -74,9 +61,8 @@ export class PaymentsService {
       });
 
       if (!subscription) {
-        console.error(
-          '[RAZORPAY DEBUG] createPaymentOrder: subscription not found',
-          subscriptionId,
+        this.logger.error(
+          `createPaymentOrder: subscription ${subscriptionId} not found`,
         );
         throw new NotFoundException('Subscription not found');
       }
@@ -106,12 +92,9 @@ export class PaymentsService {
         },
       });
 
-      console.log('[RAZORPAY DEBUG] payment link created', {
-        id: paymentLink.id,
-        short_url: paymentLink.short_url,
-        status: paymentLink.status,
-        simulated: !!paymentLink._simulated,
-      });
+      this.logger.log(
+        `Payment link ${paymentLink.id} created for subscription ${subscriptionId}`,
+      );
 
       // Store pending payment in database for webhook validation
       const pendingPayment = await this.prisma.payments.create({
@@ -146,12 +129,10 @@ export class PaymentsService {
       // error.message alone hides the real Razorpay reason (e.g. axios just says
       // "Request failed with status code 400"). Log + surface the actual API response.
       const razorpayError = error?.response?.data?.error;
-      console.error('[RAZORPAY DEBUG] createPaymentOrder FAILED', {
-        subscriptionId,
-        httpStatus: error?.response?.status,
-        razorpayError,
-        message: error?.message,
-      });
+      this.logger.error(
+        `createPaymentOrder failed for subscription ${subscriptionId}: ${error?.response?.status ?? ''} ${error?.message}`,
+        error?.stack,
+      );
 
       const reason = razorpayError?.description || error.message;
       throw new BadRequestException(
@@ -180,9 +161,8 @@ export class PaymentsService {
     if (!this.razorpayKeyId || !this.razorpayKeySecret) {
       // Fallback: simulated payment link (keeps local/dev working without live Razorpay keys)
       const id = `plink_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-      console.warn(
-        `[RAZORPAY DEBUG] createRazorpayPaymentLink: no keys configured, returning SIMULATED link ${id} — ` +
-          'this URL is NOT real and cannot be opened/paid. Set RAZORPAY_KEY_ID/RAZORPAY_KEY_SECRET to fix this.',
+      this.logger.warn(
+        `Razorpay keys are not set: returning SIMULATED link ${id}`,
       );
       return {
         id,
@@ -215,11 +195,6 @@ export class PaymentsService {
       payload.callback_method = 'get';
     }
 
-    console.log(
-      '[RAZORPAY DEBUG] POST /v1/payment_links payload:',
-      JSON.stringify(payload),
-    );
-
     const auth = Buffer.from(
       `${this.razorpayKeyId}:${this.razorpayKeySecret}`,
     ).toString('base64');
@@ -236,19 +211,13 @@ export class PaymentsService {
         },
       );
 
-      console.log(
-        '[RAZORPAY DEBUG] POST /v1/payment_links response:',
-        JSON.stringify(res.data),
-      );
       return res.data;
     } catch (error: any) {
       // Surface Razorpay's actual error body (e.g. invalid contact/email format, auth failure)
       // instead of letting axios' generic "Request failed with status code 4xx" hide it.
-      console.error('[RAZORPAY DEBUG] POST /v1/payment_links FAILED', {
-        httpStatus: error?.response?.status,
-        razorpayError: error?.response?.data,
-        requestPayload: payload,
-      });
+      this.logger.error(
+        `Razorpay POST /v1/payment_links failed: ${error?.response?.status ?? ''} ${JSON.stringify(error?.response?.data ?? error?.message)}`,
+      );
       throw error;
     }
   }
@@ -258,9 +227,8 @@ export class PaymentsService {
    */
   verifyWebhookSignature(body: string, signature: string): boolean {
     if (!this.razorpayKeySecret) {
-      console.warn(
-        '[RAZORPAY DEBUG] verifyWebhookSignature: RAZORPAY_KEY_SECRET is not set — ' +
-          'every real Razorpay webhook signature will fail verification.',
+      this.logger.warn(
+        'RAZORPAY_KEY_SECRET is not set: every webhook signature check will fail',
       );
     }
     try {
@@ -269,18 +237,9 @@ export class PaymentsService {
         .update(body)
         .digest('hex');
       const isValid = hash === signature;
-      console.log('[RAZORPAY DEBUG] verifyWebhookSignature', {
-        isValid,
-        bodyLength: body?.length ?? 0,
-        receivedSignature: signature,
-        computedSignature: hash,
-      });
       return isValid;
     } catch (error: any) {
-      console.error(
-        '[RAZORPAY DEBUG] verifyWebhookSignature threw',
-        error?.message,
-      );
+      this.logger.error(`verifyWebhookSignature threw: ${error?.message}`);
       return false;
     }
   }
@@ -296,10 +255,6 @@ export class PaymentsService {
     razorpayOrderId: string,
     razorpayPaymentId: string,
   ) {
-    console.log('[RAZORPAY DEBUG] handlePaymentSuccess called', {
-      razorpayOrderId,
-      razorpayPaymentId,
-    });
     try {
       // Find pending payment record
       const payment = await this.prisma.payments.findUnique({
@@ -314,20 +269,15 @@ export class PaymentsService {
         // captured on Razorpay's side but the subscription never activates here. Check that
         // "Payment Links" events (payment_link.paid) are enabled for this webhook in the
         // Razorpay dashboard.
-        console.error(
-          `[RAZORPAY DEBUG] handlePaymentSuccess: no payment row found for razorpayOrderId=${razorpayOrderId}. ` +
-            'Verify the Razorpay webhook is subscribed to payment_link.paid (not just payment.captured/order.paid).',
+        this.logger.error(
+          `Payment success: no payment row for order ${razorpayOrderId}`,
         );
         throw new NotFoundException('Payment record not found');
       }
 
       if (payment.status !== 'PENDING') {
-        console.warn(
-          '[RAZORPAY DEBUG] handlePaymentSuccess: payment already processed',
-          {
-            razorpayOrderId,
-            currentStatus: payment.status,
-          },
+        this.logger.warn(
+          `Payment ${razorpayOrderId} already processed (${payment.status})`,
         );
         throw new BadRequestException('Payment already processed');
       }
@@ -414,21 +364,15 @@ export class PaymentsService {
                 : 'Razorpay payment received',
           });
         } catch (err) {
-          console.error(
-            '[RAZORPAY DEBUG] Failed to record ledger transaction on payment success:',
-            err,
+          this.logger.error(
+            'Failed to record ledger transaction on payment success',
+            (err as Error)?.stack,
           );
         }
       }
 
-      console.log(
-        '[RAZORPAY DEBUG] handlePaymentSuccess: subscription activated',
-        {
-          razorpayOrderId,
-          razorpayPaymentId,
-          subscriptionId: subscription.id,
-          purpose,
-        },
+      this.logger.log(
+        `Subscription ${subscription.id} activated by payment ${razorpayPaymentId}`,
       );
 
       return {
@@ -440,12 +384,10 @@ export class PaymentsService {
         data: subscription,
       };
     } catch (error: any) {
-      console.error('[RAZORPAY DEBUG] handlePaymentSuccess FAILED', {
-        razorpayOrderId,
-        razorpayPaymentId,
-        error: error?.message,
-        stack: error?.stack,
-      });
+      this.logger.error(
+        `handlePaymentSuccess failed for order ${razorpayOrderId}: ${error?.message}`,
+        error?.stack,
+      );
       throw new BadRequestException(
         `Failed to process payment success: ${error.message}`,
       );
@@ -460,19 +402,15 @@ export class PaymentsService {
    *   left untouched, only the payment attempt is marked FAILED.
    */
   async handlePaymentFailure(razorpayOrderId: string, reason?: string) {
-    console.log('[RAZORPAY DEBUG] handlePaymentFailure called', {
-      razorpayOrderId,
-      reason,
-    });
+    this.logger.warn(`Payment failed for order ${razorpayOrderId}: ${reason}`);
     try {
       const payment = await this.prisma.payments.findUnique({
         where: { razorpayOrderId },
       });
 
       if (!payment) {
-        console.error(
-          '[RAZORPAY DEBUG] handlePaymentFailure: no payment row found for razorpayOrderId=' +
-            razorpayOrderId,
+        this.logger.error(
+          `Payment failure: no payment row for order ${razorpayOrderId}`,
         );
         throw new NotFoundException('Payment record not found');
       }
@@ -507,12 +445,10 @@ export class PaymentsService {
         orderId: razorpayOrderId,
       };
     } catch (error: any) {
-      console.error('[RAZORPAY DEBUG] handlePaymentFailure FAILED', {
-        razorpayOrderId,
-        reason,
-        error: error?.message,
-        stack: error?.stack,
-      });
+      this.logger.error(
+        `handlePaymentFailure failed for order ${razorpayOrderId}: ${error?.message}`,
+        error?.stack,
+      );
       throw new BadRequestException(
         `Failed to process payment failure: ${error.message}`,
       );
