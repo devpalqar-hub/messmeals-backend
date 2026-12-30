@@ -347,11 +347,16 @@ export class CustomerController {
   @ApiOperation({
     summary: 'Variation count by date',
     description:
-      'Returns variation counts for subscriptions active on a given date.',
+      'Returns the meals scheduled for delivery on a date, per variation.',
   })
   @ApiQuery({ name: 'date', required: true })
-  async getVariationCount(@Query('date') date: string) {
-    return this.cusomerservice.getVariationCountByDate(date);
+  @ApiQuery({ name: 'messId', required: false })
+  async getVariationCount(
+    @Req() req,
+    @Query('date') date: string,
+    @Query('messId') messId?: string,
+  ) {
+    return this.cusomerservice.getVariationCountByDate(date, messId, req.user);
   }
 
   @Get('owners/messes')

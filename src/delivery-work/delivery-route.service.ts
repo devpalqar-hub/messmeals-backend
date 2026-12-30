@@ -77,15 +77,21 @@ export function effectiveStatus(
 }
 
 /**
- * Delivery location of a stop: the subscription's own "lat,lng"
- * (UserSubscriptions.latitude_logitude, saved by POST /customer/register-user), else the
+ * Delivery location of a stop: the subscription's linked address
+ * (UserAddress.latitudeLogitude, saved by PATCH /deliveries/:id/update-address), else the
+ * subscription's own "lat,lng" (UserSubscriptions.latitude_logitude, saved by
+ * POST /customer/register-user), else the
  * customer profile's (CustomerProfile.latitude_logitude).
  */
 export function resolveStopCoords(delivery: {
   customer?: { latitude_logitude: string | null } | null;
-  UserSubscriptions?: { latitude_logitude: string | null } | null;
+  UserSubscriptions?: {
+    latitude_logitude: string | null;
+    UserAddress?: { latitudeLogitude: string | null } | null;
+  } | null;
 }): LatLng | null {
   return (
+    parseLatLng(delivery.UserSubscriptions?.UserAddress?.latitudeLogitude) ??
     parseLatLng(delivery.UserSubscriptions?.latitude_logitude) ??
     parseLatLng(delivery.customer?.latitude_logitude)
   );
@@ -220,6 +226,7 @@ export class DeliveryRouteService {
       ? await this.optimizer.optimize(
           origin,
           routablePending.map((s) => ({ id: s.deliveryId, ...s.coords! })),
+          { returnTo: messOrigin ?? undefined },
         )
       : null;
 
@@ -256,34 +263,48 @@ export class DeliveryRouteService {
       rows.push(this.stopRow(s, seq++, null, null));
     }
 
-    const totalDistanceMeters = rows.reduce(
-      (t, r) => t + (r.legDistanceMeters ?? 0),
-      0,
-    );
-    const totalDurationSeconds = rows.reduce(
-      (t, r) => t + (r.legDurationSeconds ?? 0),
-      0,
-    );
-    // With nothing left to optimise, ask for the line through the handled stops.
+    // The line is a loop: mess → handled stops → pending stops → mess. The handled
+    // part is drawn in the order it was travelled.
     let polylines = optimized?.polylines ?? [];
-    let provider = optimized?.provider ?? RouteProvider.HEURISTIC;
+    let returnLeg = optimized?.returnLeg ?? null;
     let routingError = optimized?.error ?? null;
     const attempts = [...(optimized?.attempts ?? [])];
+    const providers = polylines.length ? [optimized!.provider] : [];
     const visited = done.filter(
       (s) => s.coords && s.status !== VariationStatus.CANCELLED,
     );
-    if (!polylines.length && visited.length) {
+    if (visited.length) {
       const path = await this.optimizer.optimize(
         messOrigin ?? visited[0].coords!,
         visited.map((s) => ({ id: s.deliveryId, ...s.coords! })),
-        { keepOrder: true },
+        {
+          keepOrder: true,
+          // With nothing left to deliver, this part has to close the loop.
+          returnTo: routablePending.length
+            ? undefined
+            : (messOrigin ?? undefined),
+        },
       );
-      polylines = path.polylines;
-      provider = path.provider;
-      routingError = path.error;
+      polylines = [...path.polylines, ...polylines];
+      returnLeg ??= path.returnLeg;
+      routingError ??= path.error;
       attempts.push(...path.attempts);
+      providers.push(path.provider);
     }
+    const provider = !providers.length
+      ? RouteProvider.HEURISTIC
+      : providers.every((p) => p === providers[0])
+        ? providers[0]
+        : RouteProvider.MIXED;
 
+    const totalDistanceMeters = rows.reduce(
+      (t, r) => t + (r.legDistanceMeters ?? 0),
+      returnLeg?.distanceMeters ?? 0,
+    );
+    const totalDurationSeconds = rows.reduce(
+      (t, r) => t + (r.legDurationSeconds ?? 0),
+      returnLeg?.durationSeconds ?? 0,
+    );
     const planData = {
       partnerId: scope.partnerId,
       fingerprint,
@@ -362,7 +383,12 @@ export class DeliveryRouteService {
           select: {
             status: true,
             customer: { select: { latitude_logitude: true } },
-            UserSubscriptions: { select: { latitude_logitude: true } },
+            UserSubscriptions: {
+              select: {
+                latitude_logitude: true,
+                UserAddress: { select: { latitudeLogitude: true } },
+              },
+            },
           },
         },
       },
@@ -388,7 +414,7 @@ export class DeliveryRouteService {
       ? `${origin.lat.toFixed(6)},${origin.lng.toFixed(6)}`
       : '-';
     return createHash('sha256')
-      .update(`${originPart}#${parts.join(';')}`)
+      .update(`loop|${originPart}#${parts.join(';')}`)
       .digest('hex');
   }
 

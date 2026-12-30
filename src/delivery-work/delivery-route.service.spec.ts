@@ -1,5 +1,6 @@
 import { DeliveryStatus, VariationStatus } from '@prisma/client';
 import { DeliveryRouteService, RouteScope } from './delivery-route.service';
+import { encodePolyline } from './geo.util';
 import { RouteOptimizerService } from './route-optimizer.service';
 
 type Row = {
@@ -175,5 +176,13 @@ describe('DeliveryRouteService — when a route is re-optimised', () => {
     expect(t.svc.googleRequests(plan.id)).toEqual([
       { ok: false, stops: 2, message: 'GOOGLE_MAPS_API_KEY is not set' },
     ]);
+  });
+
+  it('draws a loop that starts and ends at the mess', async () => {
+    const mess = { lat: 8.5, lng: 76.95 };
+    const stop = { lat: 8.51, lng: 76.95 };
+    const t = setup([row('a', 0.01)]);
+    const plan = await t.svc.ensureFresh(scope);
+    expect(plan.polylines).toEqual([encodePolyline([mess, stop, mess])]);
   });
 });

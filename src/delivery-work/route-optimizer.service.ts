@@ -30,6 +30,8 @@ export interface GoogleAttempt {
 
 export interface OptimizedRoute {
   attempts: GoogleAttempt[];
+  /** Leg from the last stop back to `returnTo`; null for an open route. */
+  returnLeg: RouteLeg | null;
   /** Stop ids in visiting order. */
   order: string[];
   /** Leg arriving at each stop (from the previous stop / origin). */
@@ -107,12 +109,19 @@ export class RouteOptimizerService {
   async optimize(
     origin: LatLng,
     stops: RouteStopInput[],
-    /** keepOrder draws the line through the stops as given, without re-sorting. */
-    { keepOrder = false }: { keepOrder?: boolean } = {},
+    /**
+     * keepOrder draws the line through the stops as given, without re-sorting.
+     * returnTo makes a round trip that ends there (the mess).
+     */
+    {
+      keepOrder = false,
+      returnTo,
+    }: { keepOrder?: boolean; returnTo?: LatLng } = {},
   ): Promise<OptimizedRoute> {
     const attempts: GoogleAttempt[] = [];
     const empty: OptimizedRoute = {
       attempts,
+      returnLeg: null,
       order: [],
       legs: new Map(),
       totalDistanceMeters: 0,
@@ -125,7 +134,7 @@ export class RouteOptimizerService {
 
     const heuristicOrder = keepOrder
       ? stops
-      : this.heuristicOrder(origin, stops);
+      : this.heuristicOrder(origin, stops, returnTo);
     const apiKey = process.env.GOOGLE_MAPS_API_KEY;
 
     const order: RouteStopInput[] = [];
@@ -142,9 +151,17 @@ export class RouteOptimizerService {
       attempts.push({ ok: false, stops: stops.length, message: error });
     }
 
+    // On a round trip the return point takes the destination's place in the last
+    // request, so one stop fewer fits.
+    const chunkSize = returnTo
+      ? MAX_STOPS_PER_REQUEST - 1
+      : MAX_STOPS_PER_REQUEST;
+    let returnLeg: RouteLeg | null = null;
+
     let current: LatLng = origin;
-    for (let i = 0; i < heuristicOrder.length; i += MAX_STOPS_PER_REQUEST) {
-      const chunk = heuristicOrder.slice(i, i + MAX_STOPS_PER_REQUEST);
+    for (let i = 0; i < heuristicOrder.length; i += chunkSize) {
+      const chunk = heuristicOrder.slice(i, i + chunkSize);
+      const end = i + chunkSize >= heuristicOrder.length ? returnTo : undefined;
       const coolingDown = Date.now() < this.googleDisabledUntil;
       if (apiKey && coolingDown) {
         const message = `Not called, retrying shortly after: ${this.lastGoogleError}`;
@@ -159,11 +176,13 @@ export class RouteOptimizerService {
               chunk,
               keepOrder,
               attempts,
+              end,
             )
           : null;
 
       if (google) {
         googleChunks++;
+        if (google.returnLeg) returnLeg = google.returnLeg;
         google.order.forEach((s, idx) => {
           order.push(s);
           legs.set(s.id, google.legs[idx]);
@@ -173,11 +192,15 @@ export class RouteOptimizerService {
         } else {
           error = 'Google Routes API returned no polyline';
           this.logger.warn(`${error} for ${chunk.length} stops`);
-          polylines.push(encodePolyline([current, ...google.order]));
+          polylines.push(
+            encodePolyline([current, ...google.order, ...(end ? [end] : [])]),
+          );
         }
       } else {
         if (apiKey) error = this.lastGoogleError;
-        polylines.push(encodePolyline([current, ...chunk]));
+        polylines.push(
+          encodePolyline([current, ...chunk, ...(end ? [end] : [])]),
+        );
         heuristicChunks++;
         let prev = current;
         for (const s of chunk) {
@@ -185,19 +208,21 @@ export class RouteOptimizerService {
           legs.set(s.id, estimateLeg(prev, s));
           prev = s;
         }
+        if (end) returnLeg = estimateLeg(prev, end);
       }
       current = order[order.length - 1];
     }
 
     let totalDistanceMeters = 0;
     let totalDurationSeconds = 0;
-    for (const leg of legs.values()) {
+    for (const leg of [...legs.values(), ...(returnLeg ? [returnLeg] : [])]) {
       totalDistanceMeters += leg.distanceMeters;
       totalDurationSeconds += leg.durationSeconds;
     }
 
     return {
       attempts,
+      returnLeg,
       order: order.map((s) => s.id),
       legs,
       totalDistanceMeters,
@@ -221,7 +246,9 @@ export class RouteOptimizerService {
     chunk: RouteStopInput[],
     keepOrder: boolean,
     attempts: GoogleAttempt[],
+    returnTo?: LatLng,
   ): Promise<{
+    returnLeg?: RouteLeg;
     order: RouteStopInput[];
     legs: RouteLeg[];
     polyline?: string;
@@ -235,6 +262,7 @@ export class RouteOptimizerService {
           chunk,
           travelMode,
           keepOrder,
+          returnTo,
         );
         attempts.push({
           ok: true,
@@ -304,9 +332,10 @@ export class RouteOptimizerService {
     chunk: RouteStopInput[],
     travelMode: 'TWO_WHEELER' | 'DRIVE',
     keepOrder: boolean,
+    returnTo?: LatLng,
   ) {
-    const destination = chunk[chunk.length - 1];
-    const intermediates = chunk.slice(0, -1);
+    const destination = returnTo ?? chunk[chunk.length - 1];
+    const intermediates = returnTo ? chunk : chunk.slice(0, -1);
     const waypoint = (p: LatLng) => ({
       location: { latLng: { latitude: p.lat, longitude: p.lng } },
     });
@@ -343,7 +372,9 @@ export class RouteOptimizerService {
         ? idx.map((i) => intermediates[i])
         : intermediates;
 
-    const order = [...optimizedIntermediates, destination];
+    const order = returnTo
+      ? optimizedIntermediates
+      : [...optimizedIntermediates, chunk[chunk.length - 1]];
     const rawLegs = route.legs ?? [];
     let prev: LatLng = origin;
     const legs = order.map((stop, i) => {
@@ -361,7 +392,19 @@ export class RouteOptimizerService {
         : fallback;
     });
 
+    let returnLeg: RouteLeg | undefined;
+    if (returnTo) {
+      const raw = rawLegs[order.length];
+      const fallback = estimateLeg(prev, returnTo);
+      returnLeg = {
+        distanceMeters: Number(raw?.distanceMeters ?? fallback.distanceMeters),
+        durationSeconds:
+          parseDuration(raw?.duration) ?? fallback.durationSeconds,
+      };
+    }
+
     return {
+      returnLeg,
       order,
       legs,
       polyline: route.polyline?.encodedPolyline,
@@ -370,7 +413,11 @@ export class RouteOptimizerService {
 
   // ─── Local heuristic: nearest neighbour + 2-opt (open path, fixed start) ──
 
-  heuristicOrder(origin: LatLng, stops: RouteStopInput[]): RouteStopInput[] {
+  heuristicOrder(
+    origin: LatLng,
+    stops: RouteStopInput[],
+    returnTo?: LatLng,
+  ): RouteStopInput[] {
     // Nearest neighbour from the origin.
     const remaining = [...stops];
     const path: RouteStopInput[] = [];
@@ -389,11 +436,14 @@ export class RouteOptimizerService {
       path.push(remaining.splice(bestIdx, 1)[0]);
     }
 
-    // 2-opt improvement. nodes[0] is the fixed origin; the end of the path is open.
+    // 2-opt improvement. nodes[0] is the fixed origin; the path ends at returnTo,
+    // or is open-ended without one.
     const nodes: LatLng[] = [origin, ...path];
     const n = nodes.length;
-    const d = (a: number, b: number) =>
-      b >= n ? 0 : haversineMeters(nodes[a], nodes[b]);
+    const d = (a: number, b: number) => {
+      const to = b < n ? nodes[b] : returnTo;
+      return to ? haversineMeters(nodes[a], to) : 0;
+    };
 
     let improved = true;
     let passes = 0;

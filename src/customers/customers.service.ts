@@ -1,9 +1,4 @@
-import {
-  dayEnd,
-  dayRange,
-  dayStart,
-  toDeliveryDate,
-} from 'src/common/utility/delivery-date.util';
+import { dayEnd, dayRange, dayStart, toDeliveryDate, dayKey } from 'src/common/utility/delivery-date.util';
 import {
   Injectable,
   NotFoundException,
@@ -1678,51 +1673,63 @@ export class CustomerService {
     };
   }
 
-  async getVariationCountByDate(dateString: string) {
+  /**
+   * Meals to prepare on one day: the deliveries actually scheduled for it, per
+   * variation. Cancelled, inactive and deleted deliveries are not counted.
+   */
+  async getVariationCountByDate(
+    dateString: string,
+    messId: string | undefined,
+    user: { role: Role; messIds?: string[] },
+  ) {
     if (!dateString) {
       throw new BadRequestException('Date is required');
     }
-
-    const inputDate = new Date(dateString);
-    if (isNaN(inputDate.getTime())) {
+    if (!dayKey(dateString)) {
       throw new BadRequestException('Invalid date format');
     }
 
-    // ✅ Find subscriptions active on that date
-    const subscriptions = await this.prisma.userSubscriptions.findMany({
+    const isSuperAdmin = user.role === Role.SUPERADMIN;
+    const ownMessIds = user.messIds ?? [];
+    if (messId && !isSuperAdmin && !ownMessIds.includes(messId)) {
+      throw new ForbiddenException('You do not have access to this mess');
+    }
+    // Without a messId a mess admin gets their own messes, a superadmin all.
+    const messFilter = messId ?? (isSuperAdmin ? undefined : { in: ownMessIds });
+
+    const rows = await this.prisma.deliveryVariation.findMany({
       where: {
-        start_date: { lt: dayEnd(inputDate) },
-        OR: [{ end_date: null }, { end_date: { gte: dayStart(inputDate) } }],
-        is_active: true,
-      },
-      include: {
-        plan: {
-          include: {
-            Variation: true, // include all variations linked to plan
-          },
+        deletedAt: null,
+        status: { not: VariationStatus.CANCELLED },
+        delivery: {
+          messId: messFilter,
+          date: dayRange(dateString),
+          isActive: true,
+          deletedAt: null,
+          OR: [{ status: null }, { status: { not: DeliveryStatus.CANCELLED } }],
         },
+      },
+      select: {
+        variation: { select: { title: true } },
+        delivery: { select: { id: true, subscriptionId: true } },
       },
     });
 
-    // ✅ Count occurrences of each variation
     const variationCount: Record<string, number> = {};
-    for (const sub of subscriptions) {
-      for (const variation of sub.plan.Variation) {
-        variationCount[variation.title] =
-          (variationCount[variation.title] || 0) + 1;
-      }
+    const subscriptions = new Set<string>();
+    for (const { variation, delivery } of rows) {
+      variationCount[variation.title] =
+        (variationCount[variation.title] || 0) + 1;
+      subscriptions.add(delivery.subscriptionId ?? delivery.id);
     }
-
-    // ✅ Format output
-    const result = Object.entries(variationCount).map(([title, count]) => ({
-      title,
-      count,
-    }));
 
     return {
       message: `Variation count for ${dateString}`,
-      totalSubscriptions: subscriptions.length,
-      data: result,
+      totalSubscriptions: subscriptions.size,
+      data: Object.entries(variationCount).map(([title, count]) => ({
+        title,
+        count,
+      })),
     };
   }
 
