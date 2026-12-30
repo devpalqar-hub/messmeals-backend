@@ -15,7 +15,10 @@ import {
   parseLatLng,
   toLatLng,
 } from './geo.util';
-import { RouteOptimizerService } from './route-optimizer.service';
+import {
+  GoogleAttempt,
+  RouteOptimizerService,
+} from './route-optimizer.service';
 
 export const UNASSIGNED_PARTNER_KEY = 'UNASSIGNED';
 
@@ -33,7 +36,7 @@ export type RoutePlanWithStops = Prisma.DeliveryRoutePlanGetPayload<{
 }>;
 
 /** How long a straight-line route is kept before Google is tried again. */
-const FALLBACK_RETRY_MS = 15 * 60 * 1000;
+const FALLBACK_RETRY_MS = 60 * 1000;
 
 type StopRow = Omit<Prisma.DeliveryRouteStopCreateManyInput, 'routePlanId'>;
 
@@ -100,6 +103,13 @@ export class DeliveryRouteService {
     private readonly optimizer: RouteOptimizerService,
   ) {}
 
+  /** Google requests made the last time this plan was built. */
+  private readonly googleAttempts = new Map<string, GoogleAttempt[]>();
+
+  googleRequests(planId: string): GoogleAttempt[] {
+    return this.googleAttempts.get(planId) ?? [];
+  }
+
   routingError(planId: string): string | null {
     return this.routingErrors.get(planId) ?? null;
   }
@@ -153,17 +163,16 @@ export class DeliveryRouteService {
     const messOrigin = toLatLng(mess?.latitude, mess?.logitude);
     const fingerprint = this.fingerprint(messOrigin, scopeStops);
 
-    // A cached route is also rebuilt when it has no line to draw, or when it has
-    // pending stops, was drawn without Google and Google may work now.
+    // A cached route is also rebuilt when it has no line to draw, or its line did
+    // not come from Google and a key is configured.
     const needsGeometry =
       !!existing &&
-      ((!(existing.polylines as string[] | null)?.length &&
-        scopeStops.some(
-          (s) => s.coords && s.status !== VariationStatus.CANCELLED,
-        )) ||
+      scopeStops.some(
+        (s) => s.coords && s.status !== VariationStatus.CANCELLED,
+      ) &&
+      (!(existing.polylines as string[] | null)?.length ||
         (existing.provider !== RouteProvider.GOOGLE &&
           !!process.env.GOOGLE_MAPS_API_KEY &&
-          scopeStops.some((s) => !isTerminal(s.status) && s.coords) &&
           Date.now() - existing.optimizedAt.getTime() >= FALLBACK_RETRY_MS));
 
     if (
@@ -255,20 +264,30 @@ export class DeliveryRouteService {
       (t, r) => t + (r.legDurationSeconds ?? 0),
       0,
     );
-    // With nothing left to optimise there is no new line, so draw the handled stops.
+    // With nothing left to optimise, ask for the line through the handled stops.
     let polylines = optimized?.polylines ?? [];
+    let provider = optimized?.provider ?? RouteProvider.HEURISTIC;
+    let routingError = optimized?.error ?? null;
+    const attempts = [...(optimized?.attempts ?? [])];
     const visited = done.filter(
       (s) => s.coords && s.status !== VariationStatus.CANCELLED,
     );
     if (!polylines.length && visited.length) {
-      const path = visited.map((s) => s.coords!);
-      polylines = [encodePolyline(messOrigin ? [messOrigin, ...path] : path)];
+      const path = await this.optimizer.optimize(
+        messOrigin ?? visited[0].coords!,
+        visited.map((s) => ({ id: s.deliveryId, ...s.coords! })),
+        { keepOrder: true },
+      );
+      polylines = path.polylines;
+      provider = path.provider;
+      routingError = path.error;
+      attempts.push(...path.attempts);
     }
 
     const planData = {
       partnerId: scope.partnerId,
       fingerprint,
-      provider: optimized?.provider ?? RouteProvider.HEURISTIC,
+      provider,
       originLat: messOrigin?.lat ?? origin?.lat ?? null,
       originLng: messOrigin?.lng ?? origin?.lng ?? null,
       totalDistanceMeters,
@@ -301,7 +320,8 @@ export class DeliveryRouteService {
       return plan.id;
     });
 
-    if (optimized?.error) this.routingErrors.set(planId, optimized.error);
+    this.googleAttempts.set(planId, attempts);
+    if (routingError) this.routingErrors.set(planId, routingError);
     else this.routingErrors.delete(planId);
 
     this.logger.log(

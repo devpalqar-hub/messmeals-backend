@@ -5,6 +5,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Logger,
 } from '@nestjs/common';
 import {
   DeliveryStatus,
@@ -160,6 +161,8 @@ function stopLocation(s: {
 
 @Injectable()
 export class DeliveryWorkService {
+  private readonly logger = new Logger(DeliveryWorkService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly routes: DeliveryRouteService,
@@ -353,6 +356,10 @@ export class DeliveryWorkService {
       date: day,
     });
     const view = await this.buildRouteView(plan);
+    this.logger.log(
+      `Polyline /delivery-work/my/route partner=${partner.id} ` +
+        `variation=${variationId} ${JSON.stringify(view.polylineLog)}`,
+    );
 
     let session = await this.prisma.deliveryWorkSession.findUnique({
       where: {
@@ -1098,6 +1105,22 @@ export class DeliveryWorkService {
       polylines: (plan.polylines as string[] | null) ?? [],
       /** Set when some or all of the polylines are straight lines, not roads. */
       routingError: this.routes.routingError(plan.id),
+      /** How this line was produced. */
+      polylineLog: {
+        routePlanId: plan.id,
+        provider: plan.provider,
+        polylineCount: (plan.polylines as string[] | null)?.length ?? 0,
+        polylineChars: ((plan.polylines as string[] | null) ?? []).reduce(
+          (total, line) => total + line.length,
+          0,
+        ),
+        generatedAt: plan.optimizedAt,
+        totalStops: plan.stops.length,
+        stopsWithoutCoordinates: plan.stops.filter((s) => !s.routable).length,
+        googleKeyConfigured: !!process.env.GOOGLE_MAPS_API_KEY,
+        routingError: this.routes.routingError(plan.id),
+        googleRequests: this.routes.googleRequests(plan.id),
+      },
       summary: {
         ...counts,
         completed: counts.totalStops > 0 && counts.pending === 0,

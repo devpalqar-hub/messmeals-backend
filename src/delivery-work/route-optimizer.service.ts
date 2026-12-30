@@ -17,7 +17,19 @@ export interface RouteLeg {
   durationSeconds: number;
 }
 
+/** One Google Routes API request (or the reason none was made). Never holds the key. */
+export interface GoogleAttempt {
+  ok: boolean;
+  stops: number;
+  travelMode?: 'TWO_WHEELER' | 'DRIVE';
+  httpStatus?: number;
+  durationMs?: number;
+  polylineChars?: number;
+  message?: string;
+}
+
 export interface OptimizedRoute {
+  attempts: GoogleAttempt[];
   /** Stop ids in visiting order. */
   order: string[];
   /** Leg arriving at each stop (from the previous stop / origin). */
@@ -53,7 +65,7 @@ interface ComputeRoutesResponse {
 }
 
 /** After a 401/403 (key not allowed to call the Routes API), skip Google for this long. */
-const AUTH_FAILURE_COOLDOWN_MS = 15 * 60 * 1000;
+const AUTH_FAILURE_COOLDOWN_MS = 60 * 1000;
 
 interface GoogleApiErrorBody {
   error?: {
@@ -95,8 +107,12 @@ export class RouteOptimizerService {
   async optimize(
     origin: LatLng,
     stops: RouteStopInput[],
+    /** keepOrder draws the line through the stops as given, without re-sorting. */
+    { keepOrder = false }: { keepOrder?: boolean } = {},
   ): Promise<OptimizedRoute> {
+    const attempts: GoogleAttempt[] = [];
     const empty: OptimizedRoute = {
+      attempts,
       order: [],
       legs: new Map(),
       totalDistanceMeters: 0,
@@ -107,7 +123,9 @@ export class RouteOptimizerService {
     };
     if (stops.length === 0) return empty;
 
-    const heuristicOrder = this.heuristicOrder(origin, stops);
+    const heuristicOrder = keepOrder
+      ? stops
+      : this.heuristicOrder(origin, stops);
     const apiKey = process.env.GOOGLE_MAPS_API_KEY;
 
     const order: RouteStopInput[] = [];
@@ -121,14 +139,27 @@ export class RouteOptimizerService {
       this.logger.warn(
         `${error} — drawing straight lines for ${stops.length} stops`,
       );
+      attempts.push({ ok: false, stops: stops.length, message: error });
     }
 
     let current: LatLng = origin;
     for (let i = 0; i < heuristicOrder.length; i += MAX_STOPS_PER_REQUEST) {
       const chunk = heuristicOrder.slice(i, i + MAX_STOPS_PER_REQUEST);
+      const coolingDown = Date.now() < this.googleDisabledUntil;
+      if (apiKey && coolingDown) {
+        const message = `Not called, retrying shortly after: ${this.lastGoogleError}`;
+        this.logger.warn(message);
+        attempts.push({ ok: false, stops: chunk.length, message });
+      }
       const google =
-        apiKey && Date.now() >= this.googleDisabledUntil
-          ? await this.optimizeChunkWithGoogle(apiKey, current, chunk)
+        apiKey && !coolingDown
+          ? await this.optimizeChunkWithGoogle(
+              apiKey,
+              current,
+              chunk,
+              keepOrder,
+              attempts,
+            )
           : null;
 
       if (google) {
@@ -166,6 +197,7 @@ export class RouteOptimizerService {
     }
 
     return {
+      attempts,
       order: order.map((s) => s.id),
       legs,
       totalDistanceMeters,
@@ -187,6 +219,8 @@ export class RouteOptimizerService {
     apiKey: string,
     origin: LatLng,
     chunk: RouteStopInput[],
+    keepOrder: boolean,
+    attempts: GoogleAttempt[],
   ): Promise<{
     order: RouteStopInput[];
     legs: RouteLeg[];
@@ -200,7 +234,16 @@ export class RouteOptimizerService {
           origin,
           chunk,
           travelMode,
+          keepOrder,
         );
+        attempts.push({
+          ok: true,
+          stops: chunk.length,
+          travelMode,
+          httpStatus: 200,
+          durationMs: Date.now() - startedAt,
+          polylineChars: result.polyline?.length ?? 0,
+        });
         this.logger.log(
           `Google Routes (${travelMode}) ok: ${chunk.length} stops, ` +
             `polyline ${result.polyline?.length ?? 0} chars, ${Date.now() - startedAt}ms`,
@@ -223,6 +266,14 @@ export class RouteOptimizerService {
         this.lastGoogleError =
           `Google Routes API ${status ?? 'request failed'}: ${message}` +
           (reasons ? ` [${reasons}]` : '');
+        attempts.push({
+          ok: false,
+          stops: chunk.length,
+          travelMode,
+          httpStatus: status,
+          durationMs: Date.now() - startedAt,
+          message: this.lastGoogleError,
+        });
 
         if (status === 401 || status === 403) {
           this.googleDisabledUntil = Date.now() + AUTH_FAILURE_COOLDOWN_MS;
@@ -252,6 +303,7 @@ export class RouteOptimizerService {
     origin: LatLng,
     chunk: RouteStopInput[],
     travelMode: 'TWO_WHEELER' | 'DRIVE',
+    keepOrder: boolean,
   ) {
     const destination = chunk[chunk.length - 1];
     const intermediates = chunk.slice(0, -1);
@@ -267,7 +319,7 @@ export class RouteOptimizerService {
         intermediates: intermediates.map(waypoint),
         travelMode,
         routingPreference: 'TRAFFIC_AWARE',
-        optimizeWaypointOrder: intermediates.length >= 2,
+        optimizeWaypointOrder: !keepOrder && intermediates.length >= 2,
         units: 'METRIC',
       },
       {

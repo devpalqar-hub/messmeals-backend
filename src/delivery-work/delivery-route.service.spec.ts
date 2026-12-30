@@ -172,5 +172,8 @@ describe('DeliveryRouteService — when a route is re-optimised', () => {
     const t = setup([row('a', 0.01, 'DELIVERED'), row('b', 0.02, 'DELIVERED')]);
     const plan = await t.svc.ensureFresh(scope);
     expect(plan.polylines).toHaveLength(1);
+    expect(t.svc.googleRequests(plan.id)).toEqual([
+      { ok: false, stops: 2, message: 'GOOGLE_MAPS_API_KEY is not set' },
+    ]);
   });
 });
