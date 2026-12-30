@@ -167,4 +167,10 @@ describe('DeliveryRouteService — when a route is re-optimised', () => {
     expect(plan.stops.map((s) => s.deliveryId)).toEqual(['a', 'd', 'b', 'c']);
     expect(t.optimizeSpy.mock.calls[1][0]).toEqual({ lat: 8.51, lng: 76.95 });
   });
+
+  it('returns a line even when every stop is already handled', async () => {
+    const t = setup([row('a', 0.01, 'DELIVERED'), row('b', 0.02, 'DELIVERED')]);
+    const plan = await t.svc.ensureFresh(scope);
+    expect(plan.polylines).toHaveLength(1);
+  });
 });

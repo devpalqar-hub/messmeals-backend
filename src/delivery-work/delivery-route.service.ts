@@ -8,7 +8,13 @@ import {
 } from '@prisma/client';
 import { createHash } from 'crypto';
 import { PrismaService } from 'src/prisma/prisma.service';
-import { formatDay, LatLng, parseLatLng, toLatLng } from './geo.util';
+import {
+  encodePolyline,
+  formatDay,
+  LatLng,
+  parseLatLng,
+  toLatLng,
+} from './geo.util';
 import { RouteOptimizerService } from './route-optimizer.service';
 
 export const UNASSIGNED_PARTNER_KEY = 'UNASSIGNED';
@@ -147,14 +153,17 @@ export class DeliveryRouteService {
     const messOrigin = toLatLng(mess?.latitude, mess?.logitude);
     const fingerprint = this.fingerprint(messOrigin, scopeStops);
 
-    // A cached route is also rebuilt when it still has pending stops but either has no
-    // line to draw, or was drawn without Google and Google may work now.
+    // A cached route is also rebuilt when it has no line to draw, or when it has
+    // pending stops, was drawn without Google and Google may work now.
     const needsGeometry =
       !!existing &&
-      scopeStops.some((s) => !isTerminal(s.status) && s.coords) &&
-      (!(existing.polylines as string[] | null)?.length ||
+      ((!(existing.polylines as string[] | null)?.length &&
+        scopeStops.some(
+          (s) => s.coords && s.status !== VariationStatus.CANCELLED,
+        )) ||
         (existing.provider !== RouteProvider.GOOGLE &&
           !!process.env.GOOGLE_MAPS_API_KEY &&
+          scopeStops.some((s) => !isTerminal(s.status) && s.coords) &&
           Date.now() - existing.optimizedAt.getTime() >= FALLBACK_RETRY_MS));
 
     if (
@@ -246,6 +255,16 @@ export class DeliveryRouteService {
       (t, r) => t + (r.legDurationSeconds ?? 0),
       0,
     );
+    // With nothing left to optimise there is no new line, so draw the handled stops.
+    let polylines = optimized?.polylines ?? [];
+    const visited = done.filter(
+      (s) => s.coords && s.status !== VariationStatus.CANCELLED,
+    );
+    if (!polylines.length && visited.length) {
+      const path = visited.map((s) => s.coords!);
+      polylines = [encodePolyline(messOrigin ? [messOrigin, ...path] : path)];
+    }
+
     const planData = {
       partnerId: scope.partnerId,
       fingerprint,
@@ -254,7 +273,7 @@ export class DeliveryRouteService {
       originLng: messOrigin?.lng ?? origin?.lng ?? null,
       totalDistanceMeters,
       totalDurationSeconds,
-      polylines: optimized?.polylines ?? [],
+      polylines,
       optimizedAt: new Date(),
     };
 
