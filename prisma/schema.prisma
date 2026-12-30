@@ -402,7 +402,7 @@ model Mess {
   phone       String?
   email       String?
   /// Optional icon/logo — a public URL (e.g. uploaded via POST /s3/upload) shown for the mess.
-  icon        String?
+  icon        String? @db.Text
   isPremium   Boolean @default(false)
   is_active   Boolean @default(true)
   latitude    String?
@@ -939,9 +939,9 @@ model BusinessBranding {
   primaryColor    String?      // hex color e.g. #FF5733
   secondaryColor  String?
   logoUrl         String?      @db.Text
-  logoKey         String?      // S3 object key for deletion
+  logoKey         String?      @db.Text // S3 object key for deletion
   coverUrl        String?      @db.Text
-  coverKey        String?
+  coverKey        String?      @db.Text
   createdAt       DateTime     @default(now())
   updatedAt       DateTime     @updatedAt
 
@@ -956,7 +956,7 @@ model BrandingGallery {
   id          String   @id @default(uuid())
   brandingId  String
   url         String   @db.Text
-  s3Key       String?  // S3 object key for deletion
+  s3Key       String?  @db.Text // S3 object key for deletion
   altText     String?
   sortOrder   Int      @default(0)
   createdAt   DateTime @default(now())
