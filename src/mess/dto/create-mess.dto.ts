@@ -12,6 +12,7 @@ import {
   IsInt,
   ValidateNested,
   IsNotEmpty,
+  IsISO4217CurrencyCode,
 } from 'class-validator';
 import { FoodType, Tags } from '@prisma/client';
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
@@ -164,6 +165,15 @@ export class CreateMessDto {
   icon?: string;
 
   @ApiPropertyOptional({
+    example: 'INR',
+    default: 'INR',
+    description: 'Optional ISO 4217 currency code. Defaults to INR (rupees).',
+  })
+  @IsOptional()
+  @IsISO4217CurrencyCode()
+  currency?: string;
+
+  @ApiPropertyOptional({
     example: '9.9312',
     description: 'Optional latitude of the mess location.',
   })
@@ -306,6 +316,15 @@ export class UpdateMessDto {
   @IsOptional()
   @IsString()
   icon?: string;
+
+  @ApiPropertyOptional({
+    example: 'INR',
+    default: 'INR',
+    description: 'Optional ISO 4217 currency code. Defaults to INR (rupees).',
+  })
+  @IsOptional()
+  @IsISO4217CurrencyCode()
+  currency?: string;
 
   @ApiPropertyOptional({
     example: '9.9312',

@@ -123,6 +123,7 @@ export class OpenMessService {
       coverImage: cover?.url ?? null,
       startingPlanPrice,
       startingPlanType,
+      currency: mess.currency,
       totalSubscribers: mess._count?.UserSubscriptions ?? 0,
       address: {
         address: mess.address,
@@ -338,6 +339,7 @@ export class OpenMessService {
       slug: mess.slug,
       messName: mess.name,
       description: mess.description,
+      currency: mess.currency,
       logo: mess.icon ?? null,
       coverImage: cover?.url ?? null,
       gallery: gallery.map((img) => ({

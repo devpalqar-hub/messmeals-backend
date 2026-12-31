@@ -83,6 +83,7 @@ export class MessService {
         features: dto.features,
         zipcode: dto.zipcode,
         icon: dto.icon,
+        currency: dto.currency || undefined,
         latitude: dto.latitude,
         logitude: dto.longitude,
 
@@ -623,6 +624,7 @@ export class MessService {
         ...(dto.features !== undefined && { features: dto.features }),
         ...(dto.zipcode !== undefined && { zipcode: dto.zipcode }),
         ...(dto.icon !== undefined && { icon: dto.icon }),
+        ...(dto.currency && { currency: dto.currency }),
         ...(dto.latitude !== undefined && { latitude: dto.latitude }),
         ...(dto.longitude !== undefined && { logitude: dto.longitude }),
 

@@ -106,6 +106,7 @@ export class MessController {
           description:
             'Optional icon/logo URL (upload via POST /s3/upload first).',
         },
+        currency: { type: 'string', example: 'INR', default: 'INR' },
         latitude: { type: 'string', example: '9.9312' },
         longitude: { type: 'string', example: '76.2673' },
         images: {
@@ -287,6 +288,7 @@ export class MessController {
           description:
             'Optional icon/logo URL (upload via POST /s3/upload first).',
         },
+        currency: { type: 'string', example: 'INR', default: 'INR' },
         latitude: { type: 'string', example: '9.9312' },
         longitude: { type: 'string', example: '76.2673' },
         images: {

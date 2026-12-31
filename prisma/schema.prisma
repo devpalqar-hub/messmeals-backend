@@ -408,6 +408,8 @@ model Mess {
   latitude    String?
   logitude    String?
   zipcode     String?
+  /// ISO 4217 code for the mess's prices (INR = rupees).
+  currency    String  @default("INR")
 
   /// URL-friendly identifier auto-generated from the mess name on create — used by the
   /// public GET /open/mess/:slug detail endpoint.
