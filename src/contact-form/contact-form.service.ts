@@ -19,7 +19,8 @@ export class ContactFormService {
   ) {}
 
   async submitForm(dto: CreateContactFormDto) {
-    const { Name, phone, email, message, messname, district, pincode } = dto;
+    const { Name, phone, email, message, messname, country, pincode } =
+      dto;
 
     // 🔹 Create enquiry (MESS_OWNER)
     await this.prisma.enquiry.create({
@@ -27,9 +28,9 @@ export class ContactFormService {
         name: Name,
         email,
         phone,
-        message,
+        message: message ?? '',
         messname,
-        district,
+        country,
         pincode,
         enquiryType: 'MESS_OWNER',
       },

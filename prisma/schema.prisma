@@ -764,6 +764,7 @@ model Enquiry {
 
   messname  String?
   district  String?
+  country   String?
   pincode   String?
   /// Soft-delete timestamp. NULL = active; non-NULL = deleted.
   deletedAt DateTime?
