@@ -1,15 +1,28 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
-import { ValidationPipe } from '@nestjs/common';
+import { Logger, ValidationPipe } from '@nestjs/common';
 import { VersioningType } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import * as bodyParser from 'body-parser';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import helmet from 'helmet';
+import { AppLogger } from './common/logging/app-logger';
+import { writeLog } from './common/logging/log-file';
+import { requestLogger } from './common/logging/request-logger.middleware';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  // Records crashes before Node exits; does not change whether it exits.
+  process.on('uncaughtExceptionMonitor', (err) => {
+    writeLog('error', {
+      level: 'fatal',
+      message: err.message,
+      stack: err.stack,
+    });
+  });
 
+  const app = await NestFactory.create(AppModule, { logger: new AppLogger() });
+
+  app.use(requestLogger);
   app.use(helmet());
   // Capture raw request body for webhook signature verification
   app.use(
@@ -60,7 +73,7 @@ async function bootstrap() {
     }),
   );
 
-  // Global error logger — logs every uncaught exception (console + logs/error.log)
+  // Global error logger — logs every uncaught exception (console + logs/error-*.log)
   // and returns a consistent JSON error response. See src/common/filters/http-exception.filter.ts
   app.useGlobalFilters(new HttpExceptionFilter());
 
@@ -69,7 +82,8 @@ async function bootstrap() {
 
   const appUrl = await app.getUrl();
   const swaggerUrl = `${appUrl}/api-docs`;
-  console.log(`Application URL: ${appUrl}`);
-  console.log(`Swagger URL: ${swaggerUrl}`);
+  const logger = new Logger('Bootstrap');
+  logger.log(`Application URL: ${appUrl}`);
+  logger.log(`Swagger URL: ${swaggerUrl}`);
 }
 bootstrap();

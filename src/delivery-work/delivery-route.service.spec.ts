@@ -1,5 +1,6 @@
 import { DeliveryStatus, VariationStatus } from '@prisma/client';
 import { DeliveryRouteService, RouteScope } from './delivery-route.service';
+import { encodePolyline } from './geo.util';
 import { RouteOptimizerService } from './route-optimizer.service';
 
 type Row = {
@@ -166,5 +167,33 @@ describe('DeliveryRouteService — when a route is re-optimised', () => {
     // Re-optimised from 'a' (last visited): d (0.015) is next, then b, c.
     expect(plan.stops.map((s) => s.deliveryId)).toEqual(['a', 'd', 'b', 'c']);
     expect(t.optimizeSpy.mock.calls[1][0]).toEqual({ lat: 8.51, lng: 76.95 });
+  });
+
+  it('returns a line even when every stop is already handled', async () => {
+    const t = setup([row('a', 0.01, 'DELIVERED'), row('b', 0.02, 'DELIVERED')]);
+    const plan = await t.svc.ensureFresh(scope);
+    expect(plan.polylines).toHaveLength(1);
+    expect(t.svc.googleRequests(plan.id)).toEqual([
+      { ok: false, stops: 2, message: 'GOOGLE_MAPS_API_KEY is not set' },
+    ]);
+  });
+
+  it('draws a loop that starts and ends at the mess', async () => {
+    const mess = { lat: 8.5, lng: 76.95 };
+    const stop = { lat: 8.51, lng: 76.95 };
+    const t = setup([row('a', 0.01)]);
+    const plan = await t.svc.ensureFresh(scope);
+    expect(plan.polylines).toEqual([encodePolyline([mess, stop, mess])]);
+  });
+
+  it('redraws the loop without a cancelled stop', async () => {
+    const mess = { lat: 8.5, lng: 76.95 };
+    const t = setup([row('a', 0.01), row('b', 0.02)]);
+    await t.svc.ensureFresh(scope);
+    t.setRows([row('a', 0.01), row('b', 0.02, 'CANCELLED')]);
+    const plan = await t.svc.ensureFresh(scope);
+    expect(plan.polylines).toEqual([
+      encodePolyline([mess, { lat: 8.51, lng: 76.95 }, mess]),
+    ]);
   });
 });

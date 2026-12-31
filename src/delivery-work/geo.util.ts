@@ -29,6 +29,35 @@ export function estimateLeg(a: LatLng, b: LatLng) {
   };
 }
 
+/**
+ * Google "encoded polyline" (precision 5) through the points in order — the same format
+ * the Routes API returns, so clients decode both the same way.
+ */
+export function encodePolyline(points: LatLng[]): string {
+  const encode = (delta: number) => {
+    let v = delta < 0 ? ~(delta << 1) : delta << 1;
+    let out = '';
+    while (v >= 0x20) {
+      out += String.fromCharCode((0x20 | (v & 0x1f)) + 63);
+      v >>= 5;
+    }
+    return out + String.fromCharCode(v + 63);
+  };
+
+  let prevLat = 0;
+  let prevLng = 0;
+  return points
+    .map((p) => {
+      const lat = Math.round(p.lat * 1e5);
+      const lng = Math.round(p.lng * 1e5);
+      const chunk = encode(lat - prevLat) + encode(lng - prevLng);
+      prevLat = lat;
+      prevLng = lng;
+      return chunk;
+    })
+    .join('');
+}
+
 const LAT_LNG_PAIR = /(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)/;
 
 /**

@@ -1,10 +1,16 @@
-import { dayEnd, dayRange, dayStart, toDeliveryDate } from 'src/common/utility/delivery-date.util';
+import {
+  dayEnd,
+  dayRange,
+  dayStart,
+  toDeliveryDate,
+} from 'src/common/utility/delivery-date.util';
 import {
   BadRequestException,
   ForbiddenException,
   Injectable,
   InternalServerErrorException,
   NotFoundException,
+  Logger,
 } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { CreateDeliveryDto } from './dto/create-delivery.dto';
@@ -34,6 +40,8 @@ type RequestUser = { id: string; role: Role };
 
 @Injectable()
 export class DeliveriesService {
+  private readonly logger = new Logger(DeliveriesService.name);
+
   constructor(
     private prisma: PrismaService,
     private readonly transactionsService: TransactionsService,
@@ -130,10 +138,7 @@ export class DeliveriesService {
     const endStr = query.endDate || query.toDate || query.date2;
 
     if (startStr || endStr) {
-      where.date = dayRange(
-        startStr || endStr,
-        endStr || startStr,
-      );
+      where.date = dayRange(startStr || endStr, endStr || startStr);
     } else if (query.date) {
       where.date = dayRange(query.date);
     }
@@ -444,10 +449,7 @@ export class DeliveriesService {
     const endStr = query.endDate || query.toDate || query.date2;
 
     if (startStr || endStr) {
-      deliveryWhere.date = dayRange(
-        startStr || endStr,
-        endStr || startStr,
-      );
+      deliveryWhere.date = dayRange(startStr || endStr, endStr || startStr);
     } else if (query.date) {
       deliveryWhere.date = dayRange(query.date);
     }
@@ -591,9 +593,7 @@ export class DeliveriesService {
     const userAddressId = delivery.UserSubscriptions?.userAddressId;
 
     if (!userAddressId) {
-      throw new BadRequestException(
-        'No address is linked to this delivery',
-      );
+      throw new BadRequestException('No address is linked to this delivery');
     }
 
     const updatedAddress = await this.prisma.userAddress.update({
@@ -816,7 +816,9 @@ export class DeliveriesService {
           include: {
             mess: { include: { messAdmins: true } },
             partner: { include: { user: { select: { id: true } } } },
-            plan: { select: { price: true, minPrice: true, isDailyPlan: true } },
+            plan: {
+              select: { price: true, minPrice: true, isDailyPlan: true },
+            },
             UserSubscriptions: {
               select: { totalPrice: true, discountedPrice: true },
             },
@@ -909,7 +911,9 @@ export class DeliveriesService {
             subscription && subscriptionTotalPrice > 0
               ? Number(subscription.discountedPrice) / subscriptionTotalPrice
               : 1;
-          const unitPrice = Number(delivery.plan.minPrice ?? delivery.plan.price);
+          const unitPrice = Number(
+            delivery.plan.minPrice ?? delivery.plan.price,
+          );
 
           await this.transactionsService.chargeDailyDeliveryCompleted({
             deliveryId,
@@ -919,9 +923,9 @@ export class DeliveriesService {
             amount: unitPrice * discountRatio,
           });
         } catch (err) {
-          console.error(
-            'Failed to record ledger transaction for completed delivery:',
-            err,
+          this.logger.error(
+            'Failed to record ledger transaction for completed delivery',
+            (err as Error)?.stack,
           );
         }
       }
@@ -1151,7 +1155,10 @@ export class DeliveriesService {
         data: deliveries,
       };
     } catch (error) {
-      console.error('Error fetching recent deliveries:', error);
+      this.logger.error(
+        'Error fetching recent deliveries',
+        (error as Error)?.stack,
+      );
       throw new InternalServerErrorException(
         'Failed to fetch recent deliveries',
       );
@@ -1212,7 +1219,10 @@ export class DeliveriesService {
         data: deliveries,
       };
     } catch (error) {
-      console.error('Error fetching recent deliveries:', error);
+      this.logger.error(
+        'Error fetching recent deliveries',
+        (error as Error)?.stack,
+      );
       throw new InternalServerErrorException(
         'Failed to fetch recent deliveries',
       );
@@ -1476,7 +1486,9 @@ export class DeliveriesService {
     });
 
     if (!deliveries.length) {
-      throw new NotFoundException('No pending deliveries found for reassignment');
+      throw new NotFoundException(
+        'No pending deliveries found for reassignment',
+      );
     }
 
     for (const messId of new Set(deliveries.map((d) => d.messId))) {

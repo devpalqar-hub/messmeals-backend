@@ -1,5 +1,11 @@
-import { ApiProperty } from '@nestjs/swagger';
-import { IsEmail, IsNotEmpty, IsString, IsUrl } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import {
+  IsEmail,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  IsUrl,
+} from 'class-validator';
 
 export class CreateContactFormDto {
   @ApiProperty({ example: 'John Doe' })
@@ -17,23 +23,23 @@ export class CreateContactFormDto {
   @IsNotEmpty()
   email: string;
 
-  @ApiProperty({ example: 'Need help with subscription' })
+  @ApiPropertyOptional({ example: 'Need help with subscription' })
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  message: string;
+  message?: string;
 
   @ApiProperty({ example: 'Super Meals' })
   @IsString()
   @IsNotEmpty()
   messname: string;
 
-  @ApiProperty({ example: 'Central District' })
+  @ApiProperty({ example: 'India' })
   @IsString()
   @IsNotEmpty()
-  district: string;
+  country: string;
 
-  @ApiProperty({ example: '123456' })
+  @ApiPropertyOptional({ example: '123456' })
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  pincode: string;
+  pincode?: string;
 }

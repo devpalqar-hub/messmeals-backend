@@ -9,6 +9,7 @@ import {
   Res,
   StreamableFile,
   UnauthorizedException,
+  Logger,
 } from '@nestjs/common';
 import { Response } from 'express';
 import { PaymentsService } from './payments.service';
@@ -28,6 +29,8 @@ import {
 @ApiTags('Payments')
 @Controller('payments')
 export class PaymentsController {
+  private readonly logger = new Logger(PaymentsController.name);
+
   constructor(
     private readonly paymentsService: PaymentsService,
     private readonly invoicesService: InvoicesService,
@@ -79,21 +82,12 @@ export class PaymentsController {
     description: 'Receives and processes Razorpay webhooks.',
   })
   async handleWebhook(@Req() req: any, @Body() payload: RazorpayWebhookDto) {
-    console.log('[RAZORPAY DEBUG] webhook received', {
-      event: payload?.event,
-      hasSignatureHeader: !!req.headers['x-razorpay-signature'],
-      hasRawBody: !!req.rawBody,
-      rawBodyLength: req.rawBody?.length ?? 0,
-    });
-
     try {
       // Get signature from headers
       const signature = req.headers['x-razorpay-signature'] as string;
 
       if (!signature) {
-        console.error(
-          '[RAZORPAY DEBUG] webhook rejected: missing x-razorpay-signature header',
-        );
+        this.logger.warn('Razorpay webhook rejected: missing signature header');
         throw new UnauthorizedException('Missing webhook signature');
       }
 
@@ -102,8 +96,8 @@ export class PaymentsController {
       if (!req.rawBody) {
         // If body-parser's `verify` hook (see main.ts) didn't run for this route,
         // rawBody is empty and the HMAC below will never match a real signature.
-        console.error(
-          '[RAZORPAY DEBUG] webhook: req.rawBody is missing — signature verification will fail',
+        this.logger.error(
+          'Razorpay webhook: raw body missing, cannot verify signature',
         );
       }
       const isValidSignature = this.paymentsService.verifyWebhookSignature(
@@ -112,19 +106,15 @@ export class PaymentsController {
       );
 
       if (!isValidSignature) {
-        console.error('[RAZORPAY DEBUG] webhook rejected: invalid signature', {
-          event: payload?.event,
-        });
+        this.logger.warn(
+          `Razorpay webhook rejected: invalid signature (event ${payload?.event})`,
+        );
         throw new UnauthorizedException('Invalid webhook signature');
       }
 
       // Handle different event types
       const { event, payload: eventPayload } = payload;
-      console.log(
-        '[RAZORPAY DEBUG] webhook signature verified, processing event:',
-        event,
-        JSON.stringify(eventPayload),
-      );
+      this.logger.log(`Razorpay webhook verified: ${event}`);
 
       switch (event) {
         // Payment orders are now created as Razorpay Payment Links, so the id we store
@@ -197,15 +187,14 @@ export class PaymentsController {
 
         default:
           // Log unhandled events but don't fail
-          console.log(`Unhandled webhook event: ${event}`, eventPayload);
+          this.logger.warn(`Unhandled Razorpay webhook event: ${event}`);
           return { success: true, message: 'Webhook received' };
       }
     } catch (error: any) {
-      console.error('[RAZORPAY DEBUG] webhook processing error', {
-        event: payload?.event,
-        message: error?.message,
-        stack: error?.stack,
-      });
+      this.logger.error(
+        `Razorpay webhook processing failed (event ${payload?.event}): ${error?.message}`,
+        error?.stack,
+      );
       // Return 200 OK to Razorpay even on error (to prevent retry)
       // Error details are logged for debugging
       return {
@@ -248,7 +237,10 @@ export class PaymentsController {
     @Param('paymentId') paymentId: string,
     @Res({ passthrough: true }) res: Response,
   ): Promise<StreamableFile> {
-    const buffer = await this.invoicesService.getPaymentReceiptPdf(paymentId, req.user);
+    const buffer = await this.invoicesService.getPaymentReceiptPdf(
+      paymentId,
+      req.user,
+    );
     res.set({
       'Content-Type': 'application/pdf',
       'Content-Disposition': `inline; filename="receipt-${paymentId.slice(0, 8)}.pdf"`,

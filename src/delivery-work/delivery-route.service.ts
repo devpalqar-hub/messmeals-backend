@@ -8,8 +8,17 @@ import {
 } from '@prisma/client';
 import { createHash } from 'crypto';
 import { PrismaService } from 'src/prisma/prisma.service';
-import { formatDay, LatLng, parseLatLng, toLatLng } from './geo.util';
-import { RouteOptimizerService } from './route-optimizer.service';
+import {
+  encodePolyline,
+  formatDay,
+  LatLng,
+  parseLatLng,
+  toLatLng,
+} from './geo.util';
+import {
+  GoogleAttempt,
+  RouteOptimizerService,
+} from './route-optimizer.service';
 
 export const UNASSIGNED_PARTNER_KEY = 'UNASSIGNED';
 
@@ -25,6 +34,9 @@ export interface RouteScope {
 export type RoutePlanWithStops = Prisma.DeliveryRoutePlanGetPayload<{
   include: { stops: true };
 }>;
+
+/** How long a straight-line route is kept before Google is tried again. */
+const FALLBACK_RETRY_MS = 60 * 1000;
 
 type StopRow = Omit<Prisma.DeliveryRouteStopCreateManyInput, 'routePlanId'>;
 
@@ -65,15 +77,21 @@ export function effectiveStatus(
 }
 
 /**
- * Delivery location of a stop: the subscription's own "lat,lng"
- * (UserSubscriptions.latitude_logitude, saved by POST /customer/register-user), else the
+ * Delivery location of a stop: the subscription's linked address
+ * (UserAddress.latitudeLogitude, saved by PATCH /deliveries/:id/update-address), else the
+ * subscription's own "lat,lng" (UserSubscriptions.latitude_logitude, saved by
+ * POST /customer/register-user), else the
  * customer profile's (CustomerProfile.latitude_logitude).
  */
 export function resolveStopCoords(delivery: {
   customer?: { latitude_logitude: string | null } | null;
-  UserSubscriptions?: { latitude_logitude: string | null } | null;
+  UserSubscriptions?: {
+    latitude_logitude: string | null;
+    UserAddress?: { latitudeLogitude: string | null } | null;
+  } | null;
 }): LatLng | null {
   return (
+    parseLatLng(delivery.UserSubscriptions?.UserAddress?.latitudeLogitude) ??
     parseLatLng(delivery.UserSubscriptions?.latitude_logitude) ??
     parseLatLng(delivery.customer?.latitude_logitude)
   );
@@ -83,11 +101,24 @@ export function resolveStopCoords(delivery: {
 export class DeliveryRouteService {
   private readonly logger = new Logger(DeliveryRouteService.name);
   private readonly locks = new Map<string, Promise<unknown>>();
+  /** Plan id → why its last optimisation fell back. In memory only. */
+  private readonly routingErrors = new Map<string, string>();
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly optimizer: RouteOptimizerService,
   ) {}
+
+  /** Google requests made the last time this plan was built. */
+  private readonly googleAttempts = new Map<string, GoogleAttempt[]>();
+
+  googleRequests(planId: string): GoogleAttempt[] {
+    return this.googleAttempts.get(planId) ?? [];
+  }
+
+  routingError(planId: string): string | null {
+    return this.routingErrors.get(planId) ?? null;
+  }
 
   partnerKey(partnerId: string | null) {
     return partnerId ?? UNASSIGNED_PARTNER_KEY;
@@ -138,7 +169,24 @@ export class DeliveryRouteService {
     const messOrigin = toLatLng(mess?.latitude, mess?.logitude);
     const fingerprint = this.fingerprint(messOrigin, scopeStops);
 
-    if (existing && existing.fingerprint === fingerprint && !opts.force) {
+    // A cached route is also rebuilt when it has no line to draw, or its line did
+    // not come from Google and a key is configured.
+    const needsGeometry =
+      !!existing &&
+      scopeStops.some(
+        (s) => s.coords && s.status !== VariationStatus.CANCELLED,
+      ) &&
+      (!(existing.polylines as string[] | null)?.length ||
+        (existing.provider !== RouteProvider.GOOGLE &&
+          !!process.env.GOOGLE_MAPS_API_KEY &&
+          Date.now() - existing.optimizedAt.getTime() >= FALLBACK_RETRY_MS));
+
+    if (
+      existing &&
+      existing.fingerprint === fingerprint &&
+      !needsGeometry &&
+      !opts.force
+    ) {
       return existing;
     }
 
@@ -178,6 +226,7 @@ export class DeliveryRouteService {
       ? await this.optimizer.optimize(
           origin,
           routablePending.map((s) => ({ id: s.deliveryId, ...s.coords! })),
+          { returnTo: messOrigin ?? undefined },
         )
       : null;
 
@@ -214,23 +263,57 @@ export class DeliveryRouteService {
       rows.push(this.stopRow(s, seq++, null, null));
     }
 
+    // The line is a loop: mess → handled stops → pending stops → mess. The handled
+    // part is drawn in the order it was travelled.
+    let polylines = optimized?.polylines ?? [];
+    let returnLeg = optimized?.returnLeg ?? null;
+    let routingError = optimized?.error ?? null;
+    const attempts = [...(optimized?.attempts ?? [])];
+    const providers = polylines.length ? [optimized!.provider] : [];
+    const visited = done.filter(
+      (s) => s.coords && s.status !== VariationStatus.CANCELLED,
+    );
+    if (visited.length) {
+      const path = await this.optimizer.optimize(
+        messOrigin ?? visited[0].coords!,
+        visited.map((s) => ({ id: s.deliveryId, ...s.coords! })),
+        {
+          keepOrder: true,
+          // With nothing left to deliver, this part has to close the loop.
+          returnTo: routablePending.length
+            ? undefined
+            : (messOrigin ?? undefined),
+        },
+      );
+      polylines = [...path.polylines, ...polylines];
+      returnLeg ??= path.returnLeg;
+      routingError ??= path.error;
+      attempts.push(...path.attempts);
+      providers.push(path.provider);
+    }
+    const provider = !providers.length
+      ? RouteProvider.HEURISTIC
+      : providers.every((p) => p === providers[0])
+        ? providers[0]
+        : RouteProvider.MIXED;
+
     const totalDistanceMeters = rows.reduce(
       (t, r) => t + (r.legDistanceMeters ?? 0),
-      0,
+      returnLeg?.distanceMeters ?? 0,
     );
     const totalDurationSeconds = rows.reduce(
       (t, r) => t + (r.legDurationSeconds ?? 0),
-      0,
+      returnLeg?.durationSeconds ?? 0,
     );
     const planData = {
       partnerId: scope.partnerId,
       fingerprint,
-      provider: optimized?.provider ?? RouteProvider.HEURISTIC,
+      provider,
       originLat: messOrigin?.lat ?? origin?.lat ?? null,
       originLng: messOrigin?.lng ?? origin?.lng ?? null,
       totalDistanceMeters,
       totalDurationSeconds,
-      polylines: optimized?.polylines ?? [],
+      polylines,
       optimizedAt: new Date(),
     };
 
@@ -258,8 +341,13 @@ export class DeliveryRouteService {
       return plan.id;
     });
 
+    this.googleAttempts.set(planId, attempts);
+    if (routingError) this.routingErrors.set(planId, routingError);
+    else this.routingErrors.delete(planId);
+
     this.logger.log(
-      `Route ${planData.provider} ${scope.messId}/${this.partnerKey(scope.partnerId)}/${scope.variationId}/${formatDay(scope.date)}: ${rows.length} stops (${pending.length} pending)`,
+      `Route ${planData.provider} ${scope.messId}/${this.partnerKey(scope.partnerId)}/${scope.variationId}/${formatDay(scope.date)}: ${rows.length} stops (${pending.length} pending, ` +
+        `${unroutablePending.length} without coordinates, ${planData.polylines.length} polyline(s))`,
     );
 
     return this.prisma.deliveryRoutePlan.findUniqueOrThrow({
@@ -295,7 +383,12 @@ export class DeliveryRouteService {
           select: {
             status: true,
             customer: { select: { latitude_logitude: true } },
-            UserSubscriptions: { select: { latitude_logitude: true } },
+            UserSubscriptions: {
+              select: {
+                latitude_logitude: true,
+                UserAddress: { select: { latitudeLogitude: true } },
+              },
+            },
           },
         },
       },
@@ -309,19 +402,23 @@ export class DeliveryRouteService {
     }));
   }
 
-  /** Membership + coordinates only — status changes must not trigger a re-route. */
+  /**
+   * Membership, coordinates and cancellations. A cancelled stop is no longer visited, so
+   * the line must be redrawn without it; other status changes must not trigger a re-route.
+   */
   private fingerprint(origin: LatLng | null, stops: ScopeStop[]) {
     const parts = stops
       .map(
         (s) =>
-          `${s.deliveryId}|${s.coords ? `${s.coords.lat.toFixed(6)},${s.coords.lng.toFixed(6)}` : '-'}`,
+          `${s.deliveryId}|${s.coords ? `${s.coords.lat.toFixed(6)},${s.coords.lng.toFixed(6)}` : '-'}` +
+          (s.status === VariationStatus.CANCELLED ? '|cancelled' : ''),
       )
       .sort();
     const originPart = origin
       ? `${origin.lat.toFixed(6)},${origin.lng.toFixed(6)}`
       : '-';
     return createHash('sha256')
-      .update(`${originPart}#${parts.join(';')}`)
+      .update(`loop|${originPart}#${parts.join(';')}`)
       .digest('hex');
   }
 

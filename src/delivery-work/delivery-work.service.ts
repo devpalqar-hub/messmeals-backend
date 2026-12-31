@@ -5,6 +5,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Logger,
 } from '@nestjs/common';
 import {
   DeliveryStatus,
@@ -108,9 +109,9 @@ export interface RoutePoint {
 }
 
 /**
- * Mess → first delivery → second delivery → … as plottable lat/lng points. Stops with
- * no known coordinates are left out (they can't be drawn); the mess point is left out
- * if the mess has no coordinates.
+ * Mess → first delivery → second delivery → … → mess as plottable lat/lng points. Stops with
+ * no known coordinates are left out (they can't be drawn), as are cancelled stops (the
+ * partner doesn't go there); the mess point is left out if the mess has no coordinates.
  */
 function buildRoutePoints(
   mess: { id: string; name: string; location: LatLng | null } | null,
@@ -135,7 +136,7 @@ function buildRoutePoints(
     });
   }
   for (const s of stops) {
-    if (!s.location) continue;
+    if (!s.location || s.status === VariationStatus.CANCELLED) continue;
     points.push({
       sequence: s.sequence,
       type: 'DELIVERY',
@@ -144,6 +145,18 @@ function buildRoutePoints(
       status: s.status,
       latitude: s.location.lat,
       longitude: s.location.lng,
+    });
+  }
+  // Close the loop back at the mess.
+  if (mess?.location && points.length > 1) {
+    points.push({
+      sequence: stops.length + 1,
+      type: 'MESS',
+      deliveryId: null,
+      label: mess.name,
+      status: null,
+      latitude: mess.location.lat,
+      longitude: mess.location.lng,
     });
   }
   return points;
@@ -160,6 +173,8 @@ function stopLocation(s: {
 
 @Injectable()
 export class DeliveryWorkService {
+  private readonly logger = new Logger(DeliveryWorkService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly routes: DeliveryRouteService,
@@ -353,6 +368,10 @@ export class DeliveryWorkService {
       date: day,
     });
     const view = await this.buildRouteView(plan);
+    this.logger.log(
+      `Polyline /delivery-work/my/route partner=${partner.id} ` +
+        `variation=${variationId} ${JSON.stringify(view.polylineLog)}`,
+    );
 
     let session = await this.prisma.deliveryWorkSession.findUnique({
       where: {
@@ -676,6 +695,7 @@ export class DeliveryWorkService {
         },
         UserSubscriptions: {
           select: {
+            UserAddress: { select: { latitudeLogitude: true } },
             id: true,
             start_date: true,
             end_date: true,
@@ -964,7 +984,11 @@ export class DeliveryWorkService {
           },
           plan: { select: { id: true, planName: true } },
           UserSubscriptions: {
-            select: { address: true, latitude_logitude: true },
+            select: {
+              address: true,
+              latitude_logitude: true,
+              UserAddress: { select: { latitudeLogitude: true } },
+            },
           },
           deliveryVariations: {
             where: { variationId: plan.variationId, deletedAt: null },
@@ -1054,6 +1078,25 @@ export class DeliveryWorkService {
     });
     for (const s of stops) s.isCurrent = s.deliveryId === currentDeliveryId;
 
+    // The plan totals are the stop legs plus the ride back to the mess.
+    const returnDistance =
+      plan.totalDistanceMeters -
+      plan.stops.reduce((t, s) => t + (s.legDistanceMeters ?? 0), 0);
+    const returnDuration =
+      plan.totalDurationSeconds -
+      plan.stops.reduce((t, s) => t + (s.legDurationSeconds ?? 0), 0);
+    const returnLeg =
+      messLocation && returnDistance > 0
+        ? {
+            distanceMeters: returnDistance,
+            durationSeconds: returnDuration,
+          }
+        : null;
+    if (returnLeg && counts.pending > 0) {
+      remainingDistanceMeters += returnLeg.distanceMeters;
+      remainingDurationSeconds += returnLeg.durationSeconds;
+    }
+
     const points = buildRoutePoints(
       mess ? { id: mess.id, name: mess.name, location: messLocation } : null,
       stops.map((s) => ({
@@ -1096,6 +1139,32 @@ export class DeliveryWorkService {
           ? { lat: plan.originLat, lng: plan.originLng }
           : null,
       polylines: (plan.polylines as string[] | null) ?? [],
+      /** Ride from the last delivery back to the mess. */
+      returnLeg,
+      /** Set when some or all of the polylines are straight lines, not roads. */
+      routingError: this.routes.routingError(plan.id),
+      /** How this line was produced. */
+      polylineLog: {
+        routePlanId: plan.id,
+        provider: plan.provider,
+        polylineCount: (plan.polylines as string[] | null)?.length ?? 0,
+        polylineChars: ((plan.polylines as string[] | null) ?? []).reduce(
+          (total, line) => total + line.length,
+          0,
+        ),
+        generatedAt: plan.optimizedAt,
+        totalStops: plan.stops.length,
+        stopsWithoutCoordinates: plan.stops.filter((s) => !s.routable).length,
+        googleKeyConfigured: !!process.env.GOOGLE_MAPS_API_KEY,
+        routingError: this.routes.routingError(plan.id),
+        /** Why there is no line; null when there is one. */
+        noLineReason: (plan.polylines as string[] | null)?.length
+          ? null
+          : plan.stops.every((s) => !s.routable)
+            ? 'No delivery on this route has coordinates. Save latitude/longitude on the customer address.'
+            : 'No pending or delivered stop with coordinates to draw',
+        googleRequests: this.routes.googleRequests(plan.id),
+      },
       summary: {
         ...counts,
         completed: counts.totalStops > 0 && counts.pending === 0,

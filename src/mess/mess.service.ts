@@ -338,7 +338,6 @@ export class MessService {
         };
       }
     }
-    console.log('heloo 1');
     const [messes, total] = await this.prisma.$transaction([
       this.prisma.mess.findMany({
         skip,
@@ -371,7 +370,6 @@ export class MessService {
       }),
       this.prisma.mess.count({ where }),
     ]);
-    console.log('heloo 2');
     const lat = Number(latitude);
     const lng = Number(logitude);
 
@@ -380,7 +378,6 @@ export class MessService {
     const days = date1 ? this.getDaysBetween(date1, date2) : 0;
 
     const processedMesses = messes.map((mess) => {
-      console.log('heloo 3');
       const ratingsCount = mess.Testimonials?.length || 0;
 
       let distance: number | null = null;
@@ -393,15 +390,6 @@ export class MessService {
           distance = this.getDistanceKm(lat, lng, messLat, messLng);
         }
       }
-
-      console.log({
-        mess: mess.name,
-        lat,
-        lng,
-        messLat: mess.latitude,
-        messLng: mess.logitude,
-        calculated: distance,
-      });
 
       let startingPrice: number | null = null;
 
@@ -457,7 +445,6 @@ export class MessService {
           }
         }
       }
-      console.log('heloo 4');
       return {
         ...mess,
         startingPrice,

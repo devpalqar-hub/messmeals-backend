@@ -1,3 +1,4 @@
+import { encodePolyline } from './geo.util';
 import axios from 'axios';
 import { RouteProvider } from '@prisma/client';
 import { Test } from '@nestjs/testing';
@@ -192,5 +193,17 @@ describe('effectiveStatus', () => {
     expect(effectiveStatus('COMPLETED', 'UNDELIVERED')).toBe('UNDELIVERED');
     expect(effectiveStatus('PENDING', 'PENDING')).toBe('PENDING');
     expect(effectiveStatus(null, 'DELIVERED')).toBe('DELIVERED');
+  });
+});
+
+describe('encodePolyline', () => {
+  it("matches Google's reference example", () => {
+    expect(
+      encodePolyline([
+        { lat: 38.5, lng: -120.2 },
+        { lat: 40.7, lng: -120.95 },
+        { lat: 43.252, lng: -126.453 },
+      ]),
+    ).toBe('_p~iF~ps|U_ulLnnqC_mqNvxq`@');
   });
 });

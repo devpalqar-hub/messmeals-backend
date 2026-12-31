@@ -1,9 +1,10 @@
-import { dayEnd, dayRange, dayStart, toDeliveryDate } from 'src/common/utility/delivery-date.util';
+import { dayEnd, dayRange, dayStart, toDeliveryDate, dayKey } from 'src/common/utility/delivery-date.util';
 import {
   Injectable,
   NotFoundException,
   BadRequestException,
   ForbiddenException,
+  Logger,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from 'src/prisma/prisma.service';
@@ -43,6 +44,8 @@ import type {
 
 @Injectable()
 export class CustomerService {
+  private readonly logger = new Logger(CustomerService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly userService: UserService,
@@ -76,9 +79,7 @@ export class CustomerService {
     const allWeek = days.length === Object.keys(DayOfWeek).length;
     const type = dto.deliveryType ?? dto.scheduleType;
     const custom =
-      type !== 'EVERYDAY' &&
-      !allWeek &&
-      (type === 'CUSTOM' || days.length > 0);
+      type !== 'EVERYDAY' && !allWeek && (type === 'CUSTOM' || days.length > 0);
 
     return this.CreateUser({
       name: dto.name.trim(),
@@ -173,12 +174,9 @@ export class CustomerService {
     });
     const wasExistingUser = !!user;
 
-    console.log('user found: ', user);
-
     let customerProfile;
 
     if (!user) {
-      console.log('helloooo - 2');
       // 🆕 Create customer
       user = await this.prisma.customer.create({
         data: {
@@ -196,7 +194,6 @@ export class CustomerService {
           latitude_logitude,
         },
       });
-      console.log('user created: ', user);
     } else {
       // ✅ Fetch or create customer profile
       customerProfile = await this.prisma.customerProfile.findUnique({
@@ -383,12 +380,6 @@ export class CustomerService {
     // 6️⃣ Create Deliveries based on scheduleType
     const deliveriesToCreate: any[] = [];
     const currentDate = new Date(startDate);
-    console.log({
-      startDate,
-      endDate,
-      currentDate,
-      comparison: currentDate <= endDate,
-    });
 
     if (normalizedScheduleType === ScheduleType.EVERYDAY) {
       // ➤ Create deliveries for each day in range
@@ -476,7 +467,10 @@ export class CustomerService {
         });
       }
     } catch (err) {
-      console.error('Failed to record ledger transaction:', err);
+      this.logger.error(
+        'Failed to record ledger transaction',
+        (err as Error)?.stack,
+      );
     }
 
     // ✅ Return success response
@@ -1661,7 +1655,10 @@ export class CustomerService {
         });
       }
     } catch (err) {
-      console.error('Failed to record ledger transaction on renewal:', err);
+      this.logger.error(
+        'Failed to record ledger transaction on renewal',
+        (err as Error)?.stack,
+      );
     }
 
     return {
@@ -1676,51 +1673,63 @@ export class CustomerService {
     };
   }
 
-  async getVariationCountByDate(dateString: string) {
+  /**
+   * Meals to prepare on one day: the deliveries actually scheduled for it, per
+   * variation. Cancelled, inactive and deleted deliveries are not counted.
+   */
+  async getVariationCountByDate(
+    dateString: string,
+    messId: string | undefined,
+    user: { role: Role; messIds?: string[] },
+  ) {
     if (!dateString) {
       throw new BadRequestException('Date is required');
     }
-
-    const inputDate = new Date(dateString);
-    if (isNaN(inputDate.getTime())) {
+    if (!dayKey(dateString)) {
       throw new BadRequestException('Invalid date format');
     }
 
-    // ✅ Find subscriptions active on that date
-    const subscriptions = await this.prisma.userSubscriptions.findMany({
+    const isSuperAdmin = user.role === Role.SUPERADMIN;
+    const ownMessIds = user.messIds ?? [];
+    if (messId && !isSuperAdmin && !ownMessIds.includes(messId)) {
+      throw new ForbiddenException('You do not have access to this mess');
+    }
+    // Without a messId a mess admin gets their own messes, a superadmin all.
+    const messFilter = messId ?? (isSuperAdmin ? undefined : { in: ownMessIds });
+
+    const rows = await this.prisma.deliveryVariation.findMany({
       where: {
-        start_date: { lt: dayEnd(inputDate) },
-        OR: [{ end_date: null }, { end_date: { gte: dayStart(inputDate) } }],
-        is_active: true,
-      },
-      include: {
-        plan: {
-          include: {
-            Variation: true, // include all variations linked to plan
-          },
+        deletedAt: null,
+        status: { not: VariationStatus.CANCELLED },
+        delivery: {
+          messId: messFilter,
+          date: dayRange(dateString),
+          isActive: true,
+          deletedAt: null,
+          OR: [{ status: null }, { status: { not: DeliveryStatus.CANCELLED } }],
         },
+      },
+      select: {
+        variation: { select: { title: true } },
+        delivery: { select: { id: true, subscriptionId: true } },
       },
     });
 
-    // ✅ Count occurrences of each variation
     const variationCount: Record<string, number> = {};
-    for (const sub of subscriptions) {
-      for (const variation of sub.plan.Variation) {
-        variationCount[variation.title] =
-          (variationCount[variation.title] || 0) + 1;
-      }
+    const subscriptions = new Set<string>();
+    for (const { variation, delivery } of rows) {
+      variationCount[variation.title] =
+        (variationCount[variation.title] || 0) + 1;
+      subscriptions.add(delivery.subscriptionId ?? delivery.id);
     }
-
-    // ✅ Format output
-    const result = Object.entries(variationCount).map(([title, count]) => ({
-      title,
-      count,
-    }));
 
     return {
       message: `Variation count for ${dateString}`,
-      totalSubscriptions: subscriptions.length,
-      data: result,
+      totalSubscriptions: subscriptions.size,
+      data: Object.entries(variationCount).map(([title, count]) => ({
+        title,
+        count,
+      })),
     };
   }
 
@@ -1774,18 +1783,15 @@ export class CustomerService {
 
   async addMessToMessAdmin(userId: string, messId: string) {
     // Find the messAdminProfile for this user
-    console.log(messId, '-----', userId);
     const messAdmin = await this.prisma.messAdminProfile.findUnique({
       where: { userId: userId },
     });
-    console.log(messAdmin, '--------messadmin');
     if (!messAdmin) {
       throw new Error('MessAdmin profile not found for this user');
     }
     const mess = await this.prisma.mess.findUnique({
       where: { id: messId },
     });
-    console.log(mess, '--------mess');
 
     if (!mess) {
       throw new Error('Mess not found for this user');
@@ -2042,7 +2048,9 @@ export class CustomerService {
       return new Date(startDate);
     };
 
-    const endDate = end_date ? toDeliveryDate(end_date) : deriveDefaultEndDate();
+    const endDate = end_date
+      ? toDeliveryDate(end_date)
+      : deriveDefaultEndDate();
     if (isNaN(endDate.getTime())) {
       throw new BadRequestException('Invalid end_date');
     }
@@ -2172,7 +2180,10 @@ export class CustomerService {
           note: 'Monthly plan charge (pending payment)',
         });
       } catch (err) {
-        console.error('Failed to record ledger transaction (choosePlan):', err);
+        this.logger.error(
+          'Failed to record ledger transaction (choosePlan)',
+          (err as Error)?.stack,
+        );
       }
     }
 
@@ -2391,9 +2402,9 @@ export class CustomerService {
           note: 'Subscription partial cancellation refund',
         });
       } catch (err) {
-        console.error(
-          'Failed to record ledger refund adjustment on user partial cancellation:',
-          err,
+        this.logger.error(
+          'Failed to record ledger refund adjustment on user partial cancellation',
+          (err as Error)?.stack,
         );
       }
 
@@ -2443,9 +2454,9 @@ export class CustomerService {
           note: 'Subscription full cancellation refund',
         });
       } catch (err) {
-        console.error(
-          'Failed to record ledger refund adjustment on user full cancellation:',
-          err,
+        this.logger.error(
+          'Failed to record ledger refund adjustment on user full cancellation',
+          (err as Error)?.stack,
         );
       }
 
@@ -2713,7 +2724,9 @@ export class CustomerService {
       return new Date(startDate); // daily plan defaults to single day
     };
 
-    const endDate = end_date ? toDeliveryDate(end_date) : deriveDefaultEndDate();
+    const endDate = end_date
+      ? toDeliveryDate(end_date)
+      : deriveDefaultEndDate();
     if (isNaN(endDate.getTime()))
       throw new BadRequestException('Invalid end_date');
     if (endDate < startDate)
@@ -2891,7 +2904,10 @@ export class CustomerService {
         });
       }
     } catch (err) {
-      console.error('Failed to record ledger transaction:', err);
+      this.logger.error(
+        'Failed to record ledger transaction',
+        (err as Error)?.stack,
+      );
     }
 
     const ledgerTotals = await this.prisma.customerMessTransaction.groupBy({
@@ -2955,7 +2971,6 @@ export class CustomerService {
     if (!subscription.CustomerProfile)
       throw new BadRequestException('Customer profile not found');
 
-
     const delivery = await this.prisma.deliveries.findFirst({
       where: {
         subscriptionId,
@@ -3000,9 +3015,9 @@ export class CustomerService {
           note: `Delivery cancelled for ${dateStr} — refunded to wallet`,
         });
       } catch (err) {
-        console.error(
-          'Failed to record ledger refund adjustment on delivery cancel:',
-          err,
+        this.logger.error(
+          'Failed to record ledger refund adjustment on delivery cancel',
+          (err as Error)?.stack,
         );
       }
     }
@@ -3076,9 +3091,9 @@ export class CustomerService {
             note: 'Full subscription cancellation — refunded to wallet',
           });
         } catch (err) {
-          console.error(
-            'Failed to record ledger refund adjustment on full cancellation:',
-            err,
+          this.logger.error(
+            'Failed to record ledger refund adjustment on full cancellation',
+            (err as Error)?.stack,
           );
         }
       }
@@ -3449,9 +3464,9 @@ export class CustomerService {
           note: 'Monthly plan extension charge (pending payment)',
         });
       } catch (err) {
-        console.error(
-          'Failed to record ledger transaction (ExtendSubscription):',
-          err,
+        this.logger.error(
+          'Failed to record ledger transaction (ExtendSubscription)',
+          (err as Error)?.stack,
         );
       }
     }
@@ -3510,7 +3525,6 @@ export class CustomerService {
     const targetDate = new Date(date);
     if (isNaN(targetDate.getTime()))
       throw new BadRequestException('Invalid date format. Use YYYY-MM-DD.');
-
 
     const delivery = await this.prisma.deliveries.findFirst({
       where: {
