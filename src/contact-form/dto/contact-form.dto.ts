@@ -38,8 +38,8 @@ export class CreateContactFormDto {
   @IsNotEmpty()
   country: string;
 
-  @ApiProperty({ example: '123456' })
+  @ApiPropertyOptional({ example: '123456' })
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  pincode: string;
+  pincode?: string;
 }
