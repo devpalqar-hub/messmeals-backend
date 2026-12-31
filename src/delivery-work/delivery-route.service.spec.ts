@@ -185,4 +185,15 @@ describe('DeliveryRouteService — when a route is re-optimised', () => {
     const plan = await t.svc.ensureFresh(scope);
     expect(plan.polylines).toEqual([encodePolyline([mess, stop, mess])]);
   });
+
+  it('redraws the loop without a cancelled stop', async () => {
+    const mess = { lat: 8.5, lng: 76.95 };
+    const t = setup([row('a', 0.01), row('b', 0.02)]);
+    await t.svc.ensureFresh(scope);
+    t.setRows([row('a', 0.01), row('b', 0.02, 'CANCELLED')]);
+    const plan = await t.svc.ensureFresh(scope);
+    expect(plan.polylines).toEqual([
+      encodePolyline([mess, { lat: 8.51, lng: 76.95 }, mess]),
+    ]);
+  });
 });

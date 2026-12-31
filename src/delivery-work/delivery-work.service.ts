@@ -110,8 +110,8 @@ export interface RoutePoint {
 
 /**
  * Mess → first delivery → second delivery → … → mess as plottable lat/lng points. Stops with
- * no known coordinates are left out (they can't be drawn); the mess point is left out
- * if the mess has no coordinates.
+ * no known coordinates are left out (they can't be drawn), as are cancelled stops (the
+ * partner doesn't go there); the mess point is left out if the mess has no coordinates.
  */
 function buildRoutePoints(
   mess: { id: string; name: string; location: LatLng | null } | null,
@@ -136,7 +136,7 @@ function buildRoutePoints(
     });
   }
   for (const s of stops) {
-    if (!s.location) continue;
+    if (!s.location || s.status === VariationStatus.CANCELLED) continue;
     points.push({
       sequence: s.sequence,
       type: 'DELIVERY',

@@ -402,12 +402,16 @@ export class DeliveryRouteService {
     }));
   }
 
-  /** Membership + coordinates only — status changes must not trigger a re-route. */
+  /**
+   * Membership, coordinates and cancellations. A cancelled stop is no longer visited, so
+   * the line must be redrawn without it; other status changes must not trigger a re-route.
+   */
   private fingerprint(origin: LatLng | null, stops: ScopeStop[]) {
     const parts = stops
       .map(
         (s) =>
-          `${s.deliveryId}|${s.coords ? `${s.coords.lat.toFixed(6)},${s.coords.lng.toFixed(6)}` : '-'}`,
+          `${s.deliveryId}|${s.coords ? `${s.coords.lat.toFixed(6)},${s.coords.lng.toFixed(6)}` : '-'}` +
+          (s.status === VariationStatus.CANCELLED ? '|cancelled' : ''),
       )
       .sort();
     const originPart = origin
